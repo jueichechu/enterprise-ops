@@ -1,0 +1,36 @@
+[
+  {
+    "id": "INC-1042-release",
+    "customerId": "northstar-commerce",
+    "incidentId": "INC-1042",
+    "title": "Release v2.8.1",
+    "source": "Release ledger",
+    "sourceRecordId": "deployment-records/northstar-commerce/checkout-api@v2.8.1",
+    "observedAt": "2026-11-21T17:55:00Z",
+    "summary": "Deployed before the failures",
+    "notice": "This synthetic release record was read from the local evidence store.",
+    "detail": {
+      "kind": "deployment",
+      "change": "Updated checkout connection handling. New requests use the revised timeout policy.",
+      "previousRelease": "v2.8.0",
+      "deployedRelease": "v2.8.1"
+    }
+  },
+  {
+    "id": "INC-2031-release",
+    "customerId": "contoso-retail",
+    "incidentId": "INC-2031",
+    "title": "Release v3.4.2",
+    "source": "Release ledger",
+    "sourceRecordId": "deployment-records/contoso-retail/retail-checkout@v3.4.2",
+    "observedAt": "2026-11-21T17:55:00Z",
+    "summary": "Deployed before the failures",
+    "notice": "This synthetic release record was read from the local evidence store.",
+    "detail": {
+      "kind": "deployment",
+      "change": "Updated the inventory adapter's reservation connection settings.",
+      "previousRelease": "v3.4.1",
+      "deployedRelease": "v3.4.2"
+    }
+  }
+]

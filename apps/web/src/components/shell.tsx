@@ -1,0 +1,135 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  IconAlertTriangle, IconCheckbox, IconDatabase, IconHome, IconMenu2,
+  IconPlayerPlay, IconPlug, IconSettings, IconX,
+} from "@tabler/icons-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isRunning } from "@/lib/simulation";
+import { useWorkspace } from "./workspace";
+
+const navigation = [
+  { label: "Overview", Icon: IconHome },
+  { label: "Incidents", Icon: IconAlertTriangle, href: "/incidents" },
+  { label: "Data Readiness", Icon: IconDatabase },
+  { label: "Integrations", Icon: IconPlug },
+  { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs" },
+  { label: "Approvals", Icon: IconCheckbox, href: "/approvals" },
+];
+
+interface SidebarProps {
+  activePath: string;
+  onClose?: () => void;
+  onNavigate?: () => void;
+}
+
+function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
+  return (
+    <div className="sidebar-content">
+      <div className="sidebar-heading">
+        <Link className="brand" href="/" onNavigate={onNavigate}>
+          <Image src="/assets/enterpriseops-mark.png" width={32} height={42} alt="" />
+          EnterpriseOps
+        </Link>
+        {onClose && (
+          <button className="icon-button" type="button" aria-label="Close navigation" onClick={onClose}>
+            <IconX size={22} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <nav aria-label="Main navigation">
+        {navigation.map(({ label, Icon, href }) => {
+          const content = <><Icon size={25} stroke={1.65} aria-hidden="true" /><span>{label}</span></>;
+          if (!href) return <span key={label} className="nav-item nav-unavailable" aria-disabled="true" title="Planned workspace view">{content}</span>;
+          const active = activePath === href;
+          return (
+            <Link key={label} className={active ? "nav-item active" : "nav-item"} href={href}
+              aria-current={active ? "page" : undefined} onNavigate={onNavigate}>
+              {content}
+            </Link>
+          );
+        })}
+      </nav>
+      <span className="nav-item settings-link nav-unavailable" aria-disabled="true" title="Planned workspace view">
+        <IconSettings size={25} stroke={1.65} aria-hidden="true" /> Settings
+      </span>
+    </div>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { workspace, scenario, selectCustomer } = useWorkspace();
+  const pathname = usePathname();
+  const activePath = pathname === "/" ? "/incidents" : pathname;
+  const drawer = useRef<HTMLDialogElement>(null);
+  const content = useRef<HTMLElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (drawer.current?.open) drawer.current.close();
+  }, [pathname]);
+
+  useEffect(() => {
+    const mobile = window.matchMedia("(max-width: 780px)");
+    function handleResize(event: MediaQueryListEvent) {
+      if (!event.matches && drawer.current?.open) {
+        drawer.current.close();
+        content.current?.focus({ preventScroll: true });
+      }
+    }
+    mobile.addEventListener("change", handleResize);
+    return () => mobile.removeEventListener("change", handleResize);
+  }, []);
+
+  function openMenu() {
+    const dialog = drawer.current;
+    if (!dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector("button")?.focus();
+    setMenuOpen(true);
+  }
+
+  return (
+    <div className="app-shell" data-workspace-source={workspace.source}>
+      <a className="skip-link" href="#main-content" onClick={event => {
+        event.preventDefault();
+        content.current?.focus();
+        content.current?.scrollIntoView();
+      }}>Skip to content</a>
+      <aside className="sidebar"><SidebarLinks activePath={activePath} /></aside>
+      <dialog ref={drawer} id="workspace-navigation" className="mobile-drawer" aria-label="Workspace navigation"
+        onClose={() => setMenuOpen(false)}
+        onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+        <SidebarLinks activePath={activePath}
+          onClose={() => drawer.current?.close()}
+          onNavigate={() => {
+            drawer.current?.close();
+            content.current?.focus({ preventScroll: true });
+          }}
+        />
+      </dialog>
+      <div className="workspace">
+        <header className="topbar">
+          <button className="icon-button mobile-menu" type="button" aria-label="Open navigation"
+            aria-expanded={menuOpen} aria-haspopup="dialog" aria-controls="workspace-navigation" onClick={openMenu}>
+            <IconMenu2 size={23} aria-hidden="true" />
+          </button>
+          <label className="tenant-select">
+            <span className="sr-only">Customer</span>
+            <select name="customer" value={scenario.fixture.investigation.customer.id}
+              disabled={isRunning(scenario.status)} onChange={event => selectCustomer(event.target.value)}>
+              {workspace.scenarios.map(({ investigation: { customer } }) => (
+                <option key={customer.id} value={customer.id}>{customer.name}</option>
+              ))}
+            </select>
+          </label>
+          <span className="prototype-label">Sample workspace · Synthetic data</span>
+        </header>
+        <main id="main-content" ref={content} tabIndex={-1}>{children}</main>
+      </div>
+    </div>
+  );
+}

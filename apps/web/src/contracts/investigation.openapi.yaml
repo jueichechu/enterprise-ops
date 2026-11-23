@@ -1,0 +1,150 @@
+openapi: 3.1.0
+info:
+  title: EnterpriseOps investigation contracts
+  version: 1.0.0
+paths:
+  /v1/customers/{customerId}/incidents/{incidentId}/deployment:
+    get:
+      operationId: readDeploymentEvidence
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$', maxLength: 64 }
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^INC-[0-9]{1,12}$', maxLength: 16 }
+      responses:
+        '200':
+          description: Synthetic deployment evidence for the requested scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentEvidence' }
+        '404': { description: No deployment in this scope }
+        '422': { description: Invalid route parameters }
+        '503': { description: Evidence store unavailable }
+components:
+  schemas:
+    Customer:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    Incident:
+      type: object
+      required: [id, customerId, title, impact, service, finding, rationale]
+      properties:
+        id: { type: string }
+        customerId: { type: string }
+        title: { type: string }
+        impact: { type: string }
+        service: { type: string }
+        finding: { type: string }
+        rationale: { type: string }
+    Evidence:
+      type: object
+      required: [id, customerId, incidentId, title, source, sourceRecordId, observedAt, summary, notice, detail]
+      properties:
+        id: { type: string }
+        customerId: { type: string }
+        incidentId: { type: string }
+        title: { type: string }
+        source: { type: string }
+        sourceRecordId: { type: string }
+        observedAt: { type: string, format: date-time }
+        summary: { type: string }
+        notice: { type: string }
+        detail:
+          oneOf:
+            - $ref: '#/components/schemas/DeploymentDetail'
+            - type: object
+              required: [kind, lines]
+              properties:
+                kind: { type: string, const: logs }
+                lines: { type: array, items: { type: string } }
+            - type: object
+              required: [kind, steps]
+              properties:
+                kind: { type: string, const: runbook }
+                steps: { type: array, items: { type: string } }
+    DeploymentDetail:
+      type: object
+      required: [kind, change, previousRelease, deployedRelease]
+      properties:
+        kind: { type: string, const: deployment }
+        change: { type: string }
+        previousRelease: { type: string }
+        deployedRelease: { type: string }
+    DeploymentEvidence:
+      allOf:
+        - $ref: '#/components/schemas/Evidence'
+        - type: object
+          required: [detail]
+          properties:
+            detail: { $ref: '#/components/schemas/DeploymentDetail' }
+    ActionProposal:
+      type: object
+      required: [id, version, customerId, incidentId, action, target, expectedRelease, targetRelease, evidenceIds, expectedEffect, verification]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        customerId: { type: string }
+        incidentId: { type: string }
+        action: { type: string, const: rollback }
+        target:
+          type: object
+          required: [environment, service]
+          properties:
+            environment: { type: string, const: isolated_simulator }
+            service: { type: string }
+        expectedRelease: { type: string }
+        targetRelease: { type: string }
+        evidenceIds: { type: array, items: { type: string } }
+        expectedEffect: { type: string }
+        verification: { type: string }
+    Approval:
+      type: object
+      required: [customerId, incidentId, proposalId, proposalVersion, decision, decidedAt]
+      properties:
+        customerId: { type: string }
+        incidentId: { type: string }
+        proposalId: { type: string }
+        proposalVersion: { type: integer, minimum: 1 }
+        decision: { type: string, enum: [approved, rejected] }
+        decidedAt: { type: string, format: date-time }
+    RunStatus:
+      type: string
+      enum: [awaiting_approval, applying, verifying, verified, rejected, execution_failed, verification_failed]
+    RunEvent:
+      type: object
+      required: [runId, customerId, sequence, occurredAt, kind, message]
+      properties:
+        runId: { type: string }
+        customerId: { type: string }
+        sequence: { type: integer, minimum: 1 }
+        occurredAt: { type: string, format: date-time }
+        kind:
+          type: string
+          enum: [investigated, proposal_ready, approved, rejected, rollback_applied, rollback_blocked, recovery_verified, recovery_failed]
+        message: { type: string }
+    Investigation:
+      type: object
+      required: [schemaVersion, customer, incident, evidence, proposal, run]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        customer: { $ref: '#/components/schemas/Customer' }
+        incident: { $ref: '#/components/schemas/Incident' }
+        evidence:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        proposal: { $ref: '#/components/schemas/ActionProposal' }
+        run:
+          type: object
+          required: [id, events]
+          properties:
+            id: { type: string }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/RunEvent' }

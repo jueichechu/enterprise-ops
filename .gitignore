@@ -2,6 +2,7 @@
 node_modules/
 dist/
 .next/
+next-env.d.ts
 out/
 coverage/
 playwright-report/
@@ -18,6 +19,7 @@ __pycache__/
 .ruff_cache/
 htmlcov/
 .coverage
+/services/api/.data/
 
 # Local secrets and infrastructure state
 .env

@@ -1,0 +1,33 @@
+{
+  "name": "enterpriseops-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1 --port 3001",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1 --port 3001",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
+    "contracts:generate": "openapi-typescript src/contracts/investigation.openapi.yaml -o src/contracts/schema.ts",
+    "contracts:check": "openapi-typescript src/contracts/investigation.openapi.yaml -o src/contracts/schema.ts --check"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@tabler/icons-react": "3.52.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

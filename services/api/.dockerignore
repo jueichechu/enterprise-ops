@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!requirements.txt
+!enterpriseops_api/
+enterpriseops_api/**
+!enterpriseops_api/*.py
+!enterpriseops_api/deployments.json

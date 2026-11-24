@@ -57,6 +57,8 @@ The versioned investigation schemas live in [the OpenAPI contract](apps/web/src/
 
 Run the evidence service tests after installing its requirements.
 
+The workflow intake tests use a disposable PostgreSQL cluster when `initdb` and `pg_ctl` are available under a non-root account.
+
 ```bash
 cd services/api
 .venv/bin/python -m unittest discover -s tests -v

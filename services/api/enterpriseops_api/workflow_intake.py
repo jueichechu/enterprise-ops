@@ -1,12 +1,12 @@
-"""Persist a validated workflow submission before acknowledging it to the caller."""
+"""Persist workflow submissions, worker leases, and committed task results."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from psycopg import Connection
+from psycopg import Connection, Cursor
 from psycopg.pq import TransactionStatus
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
@@ -15,6 +15,10 @@ from pydantic import JsonValue
 
 class OperationConflict(ValueError):
     """The same operation ID was used for a different request in this run."""
+
+
+class LeaseLost(RuntimeError):
+    """The supplied lease cannot commit this result."""
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,20 @@ class AcceptedTask:
     task_id: UUID
     operation_id: UUID
     accepted_at: datetime
+
+
+@dataclass(frozen=True)
+class TaskLease:
+    task_id: UUID
+    version: int
+    expires_at: datetime
+    request: dict[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class TaskResult:
+    completed_at: datetime
+    result: dict[str, JsonValue]
 
 
 @contextmanager
@@ -109,3 +127,98 @@ def get_task(connection: Connection, scope: RunScope, task_id: UUID) -> Accepted
         )
         record = cursor.fetchone()
         return AcceptedTask(*record) if record is not None else None
+
+
+def _lock_delivery(cursor: Cursor, scope: RunScope, task_id: UUID) -> bool:
+    cursor.execute(
+        """SELECT 1 FROM enterpriseops_workflow.dispatch_outbox
+            WHERE tenant_id = %s AND environment = %s AND run_id = %s AND task_id = %s
+            FOR NO KEY UPDATE""",
+        (*scope.key, task_id),
+    )
+    return cursor.fetchone() is not None
+
+
+def claim_task(
+    connection: Connection,
+    scope: RunScope,
+    task_id: UUID,
+    *,
+    lease_for: timedelta = timedelta(seconds=30),
+) -> TaskLease | None:
+    """Claim a queued task or recover an expired claim within an authorized run."""
+    if lease_for <= timedelta(0):
+        raise ValueError("A task lease must have a positive duration.")
+
+    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        if not _lock_delivery(cursor, scope, task_id):
+            return None
+
+        # Read the database clock in a new statement after any wait for the row lock.
+        cursor.execute(
+            """UPDATE enterpriseops_workflow.dispatch_outbox AS delivery
+                  SET lease_version = delivery.lease_version + 1,
+                      lease_expires_at = statement_timestamp() + %s
+                 FROM enterpriseops_workflow.accepted_tasks AS accepted
+                WHERE (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+                      = (%s, %s, %s, %s)
+                  AND (accepted.tenant_id, accepted.environment, accepted.run_id, accepted.task_id)
+                      = (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+                  AND delivery.completed_at IS NULL
+                  AND (delivery.lease_expires_at IS NULL OR delivery.lease_expires_at <= statement_timestamp())
+                RETURNING delivery.task_id, delivery.lease_version, delivery.lease_expires_at, accepted.request""",
+            (lease_for, *scope.key, task_id),
+        )
+        claimed = cursor.fetchone()
+        return TaskLease(*claimed) if claimed is not None else None
+
+
+def complete_task(
+    connection: Connection,
+    scope: RunScope,
+    lease: TaskLease,
+    result: dict[str, JsonValue],
+) -> TaskResult:
+    """Commit one result for the current lease or recover the same committed result on replay."""
+    key = (*scope.key, lease.task_id, lease.version)
+    payload = Jsonb(result)
+    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        if not _lock_delivery(cursor, scope, lease.task_id):
+            raise LeaseLost("No delivery is available in this run for the supplied lease.")
+
+        cursor.execute(
+            """UPDATE enterpriseops_workflow.dispatch_outbox
+                  SET lease_expires_at = NULL, completed_at = statement_timestamp(), result = %s
+                WHERE tenant_id = %s AND environment = %s AND run_id = %s AND task_id = %s
+                  AND lease_version = %s AND lease_expires_at > statement_timestamp()
+                RETURNING completed_at, result""",
+            (payload, *key),
+        )
+        completed = cursor.fetchone()
+        if completed is not None:
+            return TaskResult(*completed)
+
+        cursor.execute(
+            """SELECT completed_at, result
+                 FROM enterpriseops_workflow.dispatch_outbox
+                WHERE tenant_id = %s AND environment = %s AND run_id = %s AND task_id = %s
+                  AND lease_version = %s AND result = %s""",
+            (*key, payload),
+        )
+        existing = cursor.fetchone()
+        if existing is None:
+            raise LeaseLost("The lease expired, was replaced, or has a different committed result.")
+        return TaskResult(*existing)
+
+
+def get_task_result(connection: Connection, scope: RunScope, task_id: UUID) -> TaskResult | None:
+    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        cursor.execute(
+            """SELECT completed_at, result
+                 FROM enterpriseops_workflow.dispatch_outbox
+                WHERE tenant_id = %s AND environment = %s AND run_id = %s AND task_id = %s
+                  AND completed_at IS NOT NULL""",
+            (*scope.key, task_id),
+        )
+        record = cursor.fetchone()
+        return TaskResult(*record) if record is not None else None

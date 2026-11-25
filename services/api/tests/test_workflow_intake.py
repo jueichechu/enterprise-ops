@@ -16,9 +16,11 @@ from psycopg.errors import InsufficientPrivilege
 from enterpriseops_api.workflow_intake import OperationConflict, RunScope, accept_task, get_task
 
 
-MIGRATION = Path(__file__).resolve().parents[1] / "migrations/0001_workflow_intake.sql"
+MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 RUNTIME = "eops_intake"
 ADMIN = "eops_test_admin"
+WORKER = "eops_worker"
+POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
 
 
 class TestDatabase:
@@ -57,15 +59,29 @@ class TestDatabase:
             connect_timeout=3, options="-c statement_timeout=5000",
         )
 
-    def migrate(self):
+    def migrate(self, *, delivery=True):
         with self.connect(ADMIN) as connection:
             connection.execute("CREATE ROLE eops_migration NOLOGIN")
             connection.execute("CREATE ROLE eops_intake LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("CREATE ROLE eops_worker LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("GRANT CREATE ON DATABASE postgres TO eops_migration")
             connection.execute("SET ROLE eops_migration")
-            connection.execute(MIGRATION.read_text())
+            connection.execute((MIGRATIONS / "0001_workflow_intake.sql").read_text())
             connection.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_intake")
             connection.execute("GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA enterpriseops_workflow TO eops_intake")
+        if delivery:
+            self.migrate_delivery()
+
+    def migrate_delivery(self):
+        with self.connect(ADMIN) as connection:
+            connection.execute("SET ROLE eops_migration")
+            connection.execute((MIGRATIONS / "0002_workflow_delivery.sql").read_text())
+            connection.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_worker")
+            connection.execute("GRANT SELECT ON ALL TABLES IN SCHEMA enterpriseops_workflow TO eops_worker")
+            connection.execute(
+                """GRANT UPDATE (lease_version, lease_expires_at, completed_at, result)
+                   ON enterpriseops_workflow.dispatch_outbox TO eops_worker"""
+            )
 
     def dispatch_count(self, task_id):
         with self.connect(ADMIN) as connection:
@@ -75,20 +91,20 @@ class TestDatabase:
 
 
 @contextmanager
-def temporary_postgres():
+def temporary_postgres(*, delivery=True):
     with TemporaryDirectory(prefix="enterpriseops-pg-", dir="/tmp") as directory:
         database = TestDatabase(Path(directory))
         database.initialize()
         try:
             database.start()
-            database.migrate()
+            database.migrate(delivery=delivery)
             yield database
         finally:
             database.stop()
 
 
 @unittest.skipUnless(
-    os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl"),
+    POSTGRES_AVAILABLE,
     "Requires local PostgreSQL tools and a non-root Unix account",
 )
 class WorkflowIntakeTest(unittest.TestCase):

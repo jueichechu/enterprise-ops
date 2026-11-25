@@ -1,0 +1,263 @@
+"""Record an exact rollback decision and execute it within a scoped simulator run."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from typing import Annotated, Literal
+from uuid import UUID
+
+from psycopg import Connection, Cursor
+from psycopg.rows import tuple_row
+from psycopg.types.json import Jsonb
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from .workflow_intake import RunScope, scoped_transaction
+
+
+class RollbackRejected(ValueError):
+    """The current scope, decision, or simulator state does not permit the operation."""
+
+
+Version = Annotated[int, Field(gt=0, le=2**63 - 1)]
+Release = Annotated[str, Field(min_length=1, max_length=128)]
+EvidenceRef = Annotated[str, Field(min_length=1)]
+Decision = Literal["approved", "rejected"]
+
+
+class RollbackProposal(BaseModel):
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+    action_id: UUID
+    version: Version
+    operation_id: UUID
+    service_id: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=63)]
+    expected_revision: Version
+    expected_release: Release
+    rollback_release: Release
+    evidence_refs: Annotated[tuple[EvidenceRef, ...], Field(min_length=1)]
+    expires_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if self.expected_release == self.rollback_release:
+            raise ValueError("The rollback must target a different release.")
+        return self
+
+
+@dataclass(frozen=True)
+class RollbackReceipt:
+    operation_id: UUID
+    previous_release: str
+    release: str
+    revision: int
+    executed_at: datetime
+
+
+@dataclass(frozen=True)
+class RollbackVerification:
+    verified: bool
+    observed_release: str
+    observed_revision: int
+    healthy: bool
+
+
+def _snapshot(scope: RunScope, proposal: RollbackProposal) -> dict[str, JsonValue]:
+    return {
+        "tenant_id": scope.tenant_id,
+        "environment": scope.environment,
+        "run_id": str(scope.run_id),
+        "schema_version": 1,
+        "tool": "rollback_deployment",
+        **proposal.model_dump(mode="json", exclude={"expires_at"}),
+        "expires_at": proposal.expires_at.astimezone(timezone.utc).isoformat(),
+    }
+
+
+def _fingerprint(snapshot: dict[str, JsonValue]) -> str:
+    return sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _require_permission(cursor: Cursor, principal_id: UUID, permission: str) -> None:
+    cursor.execute("SELECT enterpriseops_workflow.lock_simulator_permission(%s, %s)", (principal_id, permission))
+    allowed, = cursor.fetchone()
+    if not allowed:
+        raise RollbackRejected(f"This principal lacks {permission} permission in this run.")
+
+
+def _lock_proposal(cursor: Cursor, scope: RunScope, action_id: UUID) -> tuple[int, str] | None:
+    cursor.execute(
+        """SELECT version, fingerprint FROM enterpriseops_workflow.rollback_proposals
+            WHERE (tenant_id, environment, run_id, action_id) = (%s, %s, %s, %s)
+            FOR NO KEY UPDATE""",
+        (*scope.key, action_id),
+    )
+    return cursor.fetchone()
+
+
+def _require_current(current: tuple[int, str] | None, proposal: RollbackProposal, fingerprint: str) -> None:
+    if current != (proposal.version, fingerprint):
+        raise RollbackRejected("The request does not match the current rollback proposal.")
+
+
+def publish_rollback(connection: Connection, scope: RunScope, proposer_id: UUID, proposal: RollbackProposal) -> str:
+    snapshot = _snapshot(scope, proposal)
+    fingerprint = _fingerprint(snapshot)
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        _require_permission(cursor, proposer_id, "propose")
+        cursor.execute(
+            """INSERT INTO enterpriseops_workflow.rollback_proposals AS current
+                       (tenant_id, environment, run_id, action_id, version, fingerprint, proposal)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (tenant_id, environment, run_id, action_id) DO UPDATE
+                  SET version = EXCLUDED.version, fingerprint = EXCLUDED.fingerprint, proposal = EXCLUDED.proposal
+                WHERE current.version < EXCLUDED.version
+               RETURNING version""",
+            (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot)),
+        )
+        if cursor.fetchone() is None:
+            _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
+    return fingerprint
+
+
+def decide_rollback(
+    connection: Connection,
+    scope: RunScope,
+    approver_id: UUID,
+    proposal: RollbackProposal,
+    decision: Decision,
+) -> None:
+    snapshot = _snapshot(scope, proposal)
+    fingerprint = _fingerprint(snapshot)
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        _require_permission(cursor, approver_id, "approve")
+        _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
+        cursor.execute(
+            """INSERT INTO enterpriseops_workflow.rollback_decisions
+                       (tenant_id, environment, run_id, action_id, version, fingerprint, proposal, approver_id, decision)
+               SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s
+                WHERE %s > statement_timestamp()
+               ON CONFLICT (tenant_id, environment, run_id, action_id, version) DO NOTHING
+               RETURNING version""",
+            (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot),
+             approver_id, decision, proposal.expires_at),
+        )
+        if cursor.fetchone() is None:
+            raise RollbackRejected("This proposal already has a decision or has expired.")
+
+
+def revoke_rollback(connection: Connection, scope: RunScope, approver_id: UUID, proposal: RollbackProposal) -> None:
+    fingerprint = _fingerprint(_snapshot(scope, proposal))
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        _require_permission(cursor, approver_id, "approve")
+        _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
+        cursor.execute(
+            """UPDATE enterpriseops_workflow.rollback_decisions
+                  SET revoked_at = COALESCE(revoked_at, statement_timestamp())
+                WHERE (tenant_id, environment, run_id, action_id, version) = (%s, %s, %s, %s, %s)
+                  AND decision = 'approved' AND approver_id = %s
+                RETURNING version""",
+            (*scope.key, proposal.action_id, proposal.version, approver_id),
+        )
+        if cursor.fetchone() is None:
+            raise RollbackRejected("No matching approval is available to revoke.")
+
+
+def _find_receipt(
+    cursor: Cursor, scope: RunScope, operation_id: UUID, fingerprint: str,
+) -> RollbackReceipt | None:
+    cursor.execute(
+        """SELECT fingerprint, previous_release, release, revision, executed_at
+             FROM enterpriseops_workflow.rollback_receipts
+            WHERE (tenant_id, environment, run_id, operation_id) = (%s, %s, %s, %s)""",
+        (*scope.key, operation_id),
+    )
+    record = cursor.fetchone()
+    if record is None:
+        return None
+    original, *receipt = record
+    if original != fingerprint:
+        raise RollbackRejected("The operation ID belongs to a different rollback.")
+    return RollbackReceipt(operation_id, *receipt)
+
+
+def execute_rollback(
+    connection: Connection, scope: RunScope, executor_id: UUID, proposal: RollbackProposal,
+) -> RollbackReceipt:
+    fingerprint = _fingerprint(_snapshot(scope, proposal))
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        _require_permission(cursor, executor_id, "execute")
+        current = _lock_proposal(cursor, scope, proposal.action_id)
+        receipt = _find_receipt(cursor, scope, proposal.operation_id, fingerprint)
+        if receipt is not None:
+            return receipt
+
+        _require_current(current, proposal, fingerprint)
+        cursor.execute(
+            """SELECT approver_id FROM enterpriseops_workflow.rollback_decisions
+                WHERE (tenant_id, environment, run_id, action_id, version) = (%s, %s, %s, %s, %s)
+                  AND fingerprint = %s AND decision = 'approved' AND revoked_at IS NULL""",
+            (*scope.key, proposal.action_id, proposal.version, fingerprint),
+        )
+        approval = cursor.fetchone()
+        if approval is None:
+            raise RollbackRejected("An active approval for the exact rollback is required.")
+        _require_permission(cursor, approval[0], "approve")
+
+        target = (*scope.key, proposal.service_id)
+        cursor.execute(
+            """SELECT 1 FROM enterpriseops_workflow.simulator_deployments
+                WHERE (tenant_id, environment, run_id, service_id) = (%s, %s, %s, %s)
+                FOR NO KEY UPDATE""",
+            target,
+        )
+        if cursor.fetchone() is None:
+            raise RollbackRejected("The simulator target is unavailable in this run.")
+        cursor.execute(
+            """UPDATE enterpriseops_workflow.simulator_deployments
+                  SET release = rollback_release, revision = revision + 1, healthy = rollback_healthy
+                WHERE (tenant_id, environment, run_id, service_id) = (%s, %s, %s, %s)
+                  AND release = %s AND revision = %s AND rollback_release = %s
+                  AND %s > statement_timestamp()
+                RETURNING release, revision""",
+            (*target, proposal.expected_release, proposal.expected_revision, proposal.rollback_release,
+             proposal.expires_at),
+        )
+        changed = cursor.fetchone()
+        if changed is None:
+            raise RollbackRejected("The approval expired or the target preconditions changed.")
+        release, revision = changed
+
+        cursor.execute(
+            """INSERT INTO enterpriseops_workflow.rollback_receipts
+                       (tenant_id, environment, run_id, operation_id, action_id, version, fingerprint,
+                        executor_id, service_id, previous_release, release, revision)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT DO NOTHING
+               RETURNING executed_at""",
+            (*scope.key, proposal.operation_id, proposal.action_id, proposal.version, fingerprint,
+             executor_id, proposal.service_id, proposal.expected_release, release, revision),
+        )
+        inserted = cursor.fetchone()
+        if inserted is None:
+            raise RollbackRejected("This operation ID or proposal version already has a receipt.")
+        return RollbackReceipt(proposal.operation_id, proposal.expected_release, release, revision, inserted[0])
+
+
+def verify_rollback(
+    connection: Connection, scope: RunScope, verifier_id: UUID, proposal: RollbackProposal,
+) -> RollbackVerification | None:
+    fingerprint = _fingerprint(_snapshot(scope, proposal))
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        _require_permission(cursor, verifier_id, "verify")
+        receipt = _find_receipt(cursor, scope, proposal.operation_id, fingerprint)
+        if receipt is None:
+            return None
+        cursor.execute(
+            """SELECT release, revision, healthy FROM enterpriseops_workflow.simulator_deployments
+                WHERE (tenant_id, environment, run_id, service_id) = (%s, %s, %s, %s)""",
+            (*scope.key, proposal.service_id),
+        )
+        release, revision, healthy = cursor.fetchone()
+        verified = healthy and (release, revision) == (receipt.release, receipt.revision)
+        return RollbackVerification(verified, release, revision, healthy)

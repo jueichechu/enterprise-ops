@@ -60,9 +60,9 @@ class TaskResult:
 
 
 @contextmanager
-def _scoped_transaction(connection: Connection, scope: RunScope) -> Iterator[None]:
+def scoped_transaction(connection: Connection, scope: RunScope) -> Iterator[None]:
     if connection.info.transaction_status != TransactionStatus.IDLE:
-        raise ValueError("Workflow intake requires an idle connection so it can commit its own transaction.")
+        raise ValueError("Workflow operations require an idle connection so they can commit their own transaction.")
 
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
@@ -84,7 +84,7 @@ def accept_task(
     """Return the original committed receipt on a replay with the same normalized request."""
     key = (*scope.key, operation_id)
     payload = Jsonb(request)
-    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         cursor.execute(
             """INSERT INTO enterpriseops_workflow.accepted_tasks
                        (tenant_id, environment, run_id, operation_id, request)
@@ -118,7 +118,7 @@ def accept_task(
 
 
 def get_task(connection: Connection, scope: RunScope, task_id: UUID) -> AcceptedTask | None:
-    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         cursor.execute(
             """SELECT task_id, operation_id, accepted_at
                  FROM enterpriseops_workflow.accepted_tasks
@@ -150,7 +150,7 @@ def claim_task(
     if lease_for <= timedelta(0):
         raise ValueError("A task lease must have a positive duration.")
 
-    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         if not _lock_delivery(cursor, scope, task_id):
             return None
 
@@ -182,7 +182,7 @@ def complete_task(
     """Commit one result for the current lease or recover the same committed result on replay."""
     key = (*scope.key, lease.task_id, lease.version)
     payload = Jsonb(result)
-    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         if not _lock_delivery(cursor, scope, lease.task_id):
             raise LeaseLost("No delivery is available in this run for the supplied lease.")
 
@@ -212,7 +212,7 @@ def complete_task(
 
 
 def get_task_result(connection: Connection, scope: RunScope, task_id: UUID) -> TaskResult | None:
-    with _scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         cursor.execute(
             """SELECT completed_at, result
                  FROM enterpriseops_workflow.dispatch_outbox

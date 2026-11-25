@@ -20,6 +20,7 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 RUNTIME = "eops_intake"
 ADMIN = "eops_test_admin"
 WORKER = "eops_worker"
+SIMULATOR = "eops_simulator"
 POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
 
 
@@ -83,6 +84,25 @@ class TestDatabase:
                    ON enterpriseops_workflow.dispatch_outbox TO eops_worker"""
             )
 
+    def migrate_simulator(self):
+        with self.connect(ADMIN) as connection:
+            connection.execute("CREATE ROLE eops_simulator LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("SET ROLE eops_migration")
+            connection.execute((MIGRATIONS / "0003_approved_rollback.sql").read_text())
+            connection.execute("""
+                GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
+                GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)
+                    TO eops_simulator;
+                GRANT SELECT, INSERT ON enterpriseops_workflow.rollback_proposals,
+                    enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.rollback_receipts
+                    TO eops_simulator;
+                GRANT UPDATE (version, fingerprint, proposal) ON enterpriseops_workflow.rollback_proposals
+                    TO eops_simulator;
+                GRANT UPDATE (revoked_at) ON enterpriseops_workflow.rollback_decisions TO eops_simulator;
+                GRANT SELECT, UPDATE (release, revision, healthy) ON enterpriseops_workflow.simulator_deployments
+                    TO eops_simulator;
+            """)
+
     def dispatch_count(self, task_id):
         with self.connect(ADMIN) as connection:
             return connection.execute(
@@ -91,13 +111,15 @@ class TestDatabase:
 
 
 @contextmanager
-def temporary_postgres(*, delivery=True):
+def temporary_postgres(*, delivery=True, simulator=False):
     with TemporaryDirectory(prefix="enterpriseops-pg-", dir="/tmp") as directory:
         database = TestDatabase(Path(directory))
         database.initialize()
         try:
             database.start()
             database.migrate(delivery=delivery)
+            if simulator:
+                database.migrate_simulator()
             yield database
         finally:
             database.stop()

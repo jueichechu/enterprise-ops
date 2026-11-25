@@ -19,6 +19,10 @@ class RollbackRejected(ValueError):
     """The current scope, decision, or simulator state does not permit the operation."""
 
 
+class RollbackForbidden(RollbackRejected):
+    """The caller lacks a required run permission."""
+
+
 Version = Annotated[int, Field(gt=0, le=2**63 - 1)]
 Release = Annotated[str, Field(min_length=1, max_length=128)]
 EvidenceRef = Annotated[str, Field(min_length=1)]
@@ -82,16 +86,11 @@ def _require_permission(cursor: Cursor, principal_id: UUID, permission: str) -> 
     cursor.execute("SELECT enterpriseops_workflow.lock_simulator_permission(%s, %s)", (principal_id, permission))
     allowed, = cursor.fetchone()
     if not allowed:
-        raise RollbackRejected(f"This principal lacks {permission} permission in this run.")
+        raise RollbackForbidden(f"This principal lacks {permission} permission in this run.")
 
 
-def _lock_proposal(cursor: Cursor, scope: RunScope, action_id: UUID) -> tuple[int, str] | None:
-    cursor.execute(
-        """SELECT version, fingerprint FROM enterpriseops_workflow.rollback_proposals
-            WHERE (tenant_id, environment, run_id, action_id) = (%s, %s, %s, %s)
-            FOR NO KEY UPDATE""",
-        (*scope.key, action_id),
-    )
+def _lock_proposal(cursor: Cursor, action_id: UUID) -> tuple[int, str] | None:
+    cursor.execute("SELECT * FROM enterpriseops_workflow.lock_rollback_proposal(%s)", (action_id,))
     return cursor.fetchone()
 
 
@@ -116,7 +115,7 @@ def publish_rollback(connection: Connection, scope: RunScope, proposer_id: UUID,
             (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot)),
         )
         if cursor.fetchone() is None:
-            _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
+            _require_current(_lock_proposal(cursor, proposal.action_id), proposal, fingerprint)
     return fingerprint
 
 
@@ -127,30 +126,57 @@ def decide_rollback(
     proposal: RollbackProposal,
     decision: Decision,
 ) -> None:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        record_rollback_decision(cursor, scope, approver_id, proposal, decision)
+
+
+def record_rollback_decision(
+    cursor: Cursor,
+    scope: RunScope,
+    approver_id: UUID,
+    proposal: RollbackProposal,
+    decision: Decision,
+    *,
+    session_expires_at: datetime | None = None,
+) -> tuple[datetime, datetime | None]:
+    """Record a decision within the caller's authenticated, run-scoped transaction."""
     snapshot = _snapshot(scope, proposal)
     fingerprint = _fingerprint(snapshot)
-    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
-        _require_permission(cursor, approver_id, "approve")
-        _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
-        cursor.execute(
-            """INSERT INTO enterpriseops_workflow.rollback_decisions
-                       (tenant_id, environment, run_id, action_id, version, fingerprint, proposal, approver_id, decision)
-               SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s
-                WHERE %s > statement_timestamp()
-               ON CONFLICT (tenant_id, environment, run_id, action_id, version) DO NOTHING
-               RETURNING version""",
-            (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot),
-             approver_id, decision, proposal.expires_at),
-        )
-        if cursor.fetchone() is None:
-            raise RollbackRejected("This proposal already has a decision or has expired.")
+    expires_at = min(proposal.expires_at, session_expires_at) if session_expires_at else proposal.expires_at
+    _require_permission(cursor, approver_id, "approve")
+    _require_current(_lock_proposal(cursor, proposal.action_id), proposal, fingerprint)
+    key = (*scope.key, proposal.action_id, proposal.version)
+    cursor.execute(
+        """INSERT INTO enterpriseops_workflow.rollback_decisions
+                   (tenant_id, environment, run_id, action_id, version, fingerprint, proposal, approver_id, decision)
+           SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s
+            WHERE %s > statement_timestamp()
+           ON CONFLICT (tenant_id, environment, run_id, action_id, version) DO NOTHING
+           RETURNING decided_at, revoked_at""",
+        (*key, fingerprint, Jsonb(snapshot), approver_id, decision, expires_at),
+    )
+    inserted = cursor.fetchone()
+    if inserted is not None:
+        return inserted
+
+    cursor.execute(
+        """SELECT decided_at, revoked_at FROM enterpriseops_workflow.rollback_decisions
+            WHERE (tenant_id, environment, run_id, action_id, version) = (%s, %s, %s, %s, %s)
+              AND approver_id = %s AND decision = %s AND fingerprint = %s
+              AND COALESCE(%s::timestamptz, 'infinity') > statement_timestamp()""",
+        (*key, approver_id, decision, fingerprint, session_expires_at),
+    )
+    recorded = cursor.fetchone()
+    if recorded is None:
+        raise RollbackRejected("This proposal already has a different decision or the request has expired.")
+    return recorded
 
 
 def revoke_rollback(connection: Connection, scope: RunScope, approver_id: UUID, proposal: RollbackProposal) -> None:
     fingerprint = _fingerprint(_snapshot(scope, proposal))
     with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         _require_permission(cursor, approver_id, "approve")
-        _require_current(_lock_proposal(cursor, scope, proposal.action_id), proposal, fingerprint)
+        _require_current(_lock_proposal(cursor, proposal.action_id), proposal, fingerprint)
         cursor.execute(
             """UPDATE enterpriseops_workflow.rollback_decisions
                   SET revoked_at = COALESCE(revoked_at, statement_timestamp())
@@ -187,7 +213,7 @@ def execute_rollback(
     fingerprint = _fingerprint(_snapshot(scope, proposal))
     with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         _require_permission(cursor, executor_id, "execute")
-        current = _lock_proposal(cursor, scope, proposal.action_id)
+        current = _lock_proposal(cursor, proposal.action_id)
         receipt = _find_receipt(cursor, scope, proposal.operation_id, fingerprint)
         if receipt is not None:
             return receipt

@@ -60,18 +60,28 @@ class TaskResult:
 
 
 @contextmanager
-def scoped_transaction(connection: Connection, scope: RunScope) -> Iterator[None]:
+def workflow_transaction(connection: Connection) -> Iterator[None]:
     if connection.info.transaction_status != TransactionStatus.IDLE:
         raise ValueError("Workflow operations require an idle connection so they can commit their own transaction.")
 
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-        connection.execute(
-            """SELECT set_config('enterpriseops.tenant_id', %s, true),
-                      set_config('enterpriseops.environment', %s, true),
-                      set_config('enterpriseops.run_id', %s, true)""",
-            (scope.tenant_id, scope.environment, str(scope.run_id)),
-        )
+        yield
+
+
+def bind_run_scope(connection: Connection, scope: RunScope) -> None:
+    connection.execute(
+        """SELECT set_config('enterpriseops.tenant_id', %s, true),
+                  set_config('enterpriseops.environment', %s, true),
+                  set_config('enterpriseops.run_id', %s, true)""",
+        (scope.tenant_id, scope.environment, str(scope.run_id)),
+    )
+
+
+@contextmanager
+def scoped_transaction(connection: Connection, scope: RunScope) -> Iterator[None]:
+    with workflow_transaction(connection):
+        bind_run_scope(connection, scope)
         yield
 
 

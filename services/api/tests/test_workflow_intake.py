@@ -21,6 +21,7 @@ RUNTIME = "eops_intake"
 ADMIN = "eops_test_admin"
 WORKER = "eops_worker"
 SIMULATOR = "eops_simulator"
+APPROVAL_API = "eops_approval_api"
 POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
 
 
@@ -87,12 +88,16 @@ class TestDatabase:
     def migrate_simulator(self):
         with self.connect(ADMIN) as connection:
             connection.execute("CREATE ROLE eops_simulator LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("CREATE ROLE eops_approval_api LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("SET ROLE eops_migration")
             connection.execute((MIGRATIONS / "0003_approved_rollback.sql").read_text())
+            connection.execute((MIGRATIONS / "0004_approval_run_sessions.sql").read_text())
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)
                     TO eops_simulator;
+                GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_rollback_proposal(uuid)
+                    TO eops_simulator, eops_approval_api;
                 GRANT SELECT, INSERT ON enterpriseops_workflow.rollback_proposals,
                     enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.rollback_receipts
                     TO eops_simulator;
@@ -101,6 +106,12 @@ class TestDatabase:
                 GRANT UPDATE (revoked_at) ON enterpriseops_workflow.rollback_decisions TO eops_simulator;
                 GRANT SELECT, UPDATE (release, revision, healthy) ON enterpriseops_workflow.simulator_deployments
                     TO eops_simulator;
+                GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_approval_api;
+                GRANT EXECUTE ON FUNCTION enterpriseops_workflow.resolve_approval_session(bytea, uuid),
+                    enterpriseops_workflow.lock_simulator_permission(uuid, text) TO eops_approval_api;
+                GRANT SELECT ON enterpriseops_workflow.rollback_proposals, enterpriseops_workflow.rollback_decisions
+                    TO eops_approval_api;
+                GRANT INSERT ON enterpriseops_workflow.rollback_decisions TO eops_approval_api;
             """)
 
     def dispatch_count(self, task_id):

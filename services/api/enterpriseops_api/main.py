@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Response
 
+from .approval_api import create_approval_router
 from .deployments import check_store, read_deployment
 from .models import DeploymentEvidence
 
@@ -14,8 +15,10 @@ CustomerId = Annotated[str, PathParam(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max
 IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=16)]
 
 
-def create_app(database: Path) -> FastAPI:
+def create_app(database: Path, *, approval_dsn: str | None = None) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
+    if approval_dsn:
+        app.include_router(create_approval_router(approval_dsn))
 
     @app.get("/health", operation_id="checkHealth")
     def health() -> dict[str, Literal["ok"]]:
@@ -43,4 +46,7 @@ def create_app(database: Path) -> FastAPI:
     return app
 
 
-app = create_app(Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)))
+app = create_app(
+    Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
+    approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
+)

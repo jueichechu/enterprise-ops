@@ -41,7 +41,7 @@ export function StatusLabel({ status, live = false }: { status: RunStatus; live?
   );
 }
 
-export function VersionChange({ proposal }: { proposal: ActionProposal }) {
+export function VersionChange({ proposal }: { proposal: Pick<ActionProposal, "expectedRelease" | "targetRelease"> }) {
   return (
     <div className="version-change">
       <span>{proposal.expectedRelease}</span>

@@ -63,7 +63,8 @@ function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
 export function Shell({ children }: { children: ReactNode }) {
   const { workspace, scenario, selectCustomer } = useWorkspace();
   const pathname = usePathname();
-  const activePath = pathname === "/" ? "/incidents" : pathname;
+  const reviewingRun = pathname.startsWith("/approvals/");
+  const activePath = reviewingRun ? "/approvals" : pathname === "/" ? "/incidents" : pathname;
   const drawer = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -117,7 +118,7 @@ export function Shell({ children }: { children: ReactNode }) {
             aria-expanded={menuOpen} aria-haspopup="dialog" aria-controls="workspace-navigation" onClick={openMenu}>
             <IconMenu2 size={23} aria-hidden="true" />
           </button>
-          <label className="tenant-select">
+          {!reviewingRun && <label className="tenant-select">
             <span className="sr-only">Customer</span>
             <select name="customer" value={scenario.fixture.investigation.customer.id}
               disabled={isRunning(scenario.status)} onChange={event => selectCustomer(event.target.value)}>
@@ -125,8 +126,8 @@ export function Shell({ children }: { children: ReactNode }) {
                 <option key={customer.id} value={customer.id}>{customer.name}</option>
               ))}
             </select>
-          </label>
-          <span className="prototype-label">Sample workspace · Synthetic data</span>
+          </label>}
+          <span className="prototype-label">{reviewingRun ? "Run review · Synthetic data" : "Sample workspace · Synthetic data"}</span>
         </header>
         <main id="main-content" ref={content} tabIndex={-1}>{children}</main>
       </div>

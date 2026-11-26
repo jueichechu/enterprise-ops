@@ -82,6 +82,8 @@ class ApprovalApiTest(unittest.TestCase):
         proposal = self.client.get(self.path, headers=headers)
         self.assertEqual(proposal.status_code, 200)
         self.assertEqual(proposal.headers["cache-control"], "no-store")
+        self.assertEqual(proposal.json()["tenant_id"], self.scope.tenant_id)
+        self.assertTrue(proposal.json()["can_decide"])
         self.assertEqual(proposal.json()["fingerprint"], self.fingerprint)
         self.assertEqual(proposal.json()["proposal"]["rollback_release"], "v2.8.0")
         self.assertIsNone(proposal.json()["decision"])
@@ -91,7 +93,9 @@ class ApprovalApiTest(unittest.TestCase):
         task_id = UUID(first.json()["task_id"])
         replay = self.client.post(self.path + "/decision", headers=headers, json=self.body)
         self.assertEqual(replay.json(), first.json())
-        self.assertEqual(self.client.get(self.path, headers=headers).json()["decision"], first.json())
+        view = self.client.get(self.path, headers=headers).json()
+        self.assertEqual(view["decision"], first.json())
+        self.assertEqual(view["delivery"], {"outcome": "queued", "verification": None})
         with self.database.connect(ADMIN) as connection:
             stored = connection.execute(
                 "SELECT approver_id FROM enterpriseops_workflow.rollback_decisions WHERE run_id = %s",
@@ -121,7 +125,9 @@ class ApprovalApiTest(unittest.TestCase):
         self.assertEqual(self.client.get(self.path, headers=other).status_code, 404)
         self.assertEqual(self.client.post(self.path + "/decision", headers=other, json=self.body).status_code, 404)
         viewer = self.credentials(principal=uuid4())
-        self.assertEqual(self.client.get(self.path, headers=viewer).status_code, 200)
+        review = self.client.get(self.path, headers=viewer)
+        self.assertEqual(review.status_code, 200)
+        self.assertFalse(review.json()["can_decide"])
         self.assertEqual(self.client.post(self.path + "/decision", headers=viewer, json=self.body).status_code, 403)
 
     def test_stale_or_forged_decisions_do_not_write(self):
@@ -225,6 +231,11 @@ class ApprovalApiTest(unittest.TestCase):
         replay = json.loads(subprocess.check_output(command, env=env, text=True, timeout=10))
         self.assertEqual(replay, first)
         self.assertEqual(self.target(), ("v2.8.0", 2, 1))
+        view = self.client.get(self.path, headers=self.credentials()).json()
+        self.assertEqual(view["delivery"], {
+            "outcome": "verified",
+            "verification": {"observed_release": "v2.8.0", "observed_revision": 2, "healthy": True},
+        })
 
     def test_worker_blocks_a_rollback_revoked_after_enqueue(self):
         task_id = self.approve()

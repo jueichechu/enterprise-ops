@@ -7,7 +7,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, Security
@@ -42,10 +42,27 @@ class RecordedDecision(BaseModel):
     task_id: UUID | None = None
 
 
+class VerificationView(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    observed_release: str
+    observed_revision: int
+    healthy: bool
+
+
+class DeliveryView(BaseModel):
+    outcome: Literal["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]
+    verification: VerificationView | None = None
+
+
 class ProposalView(BaseModel):
+    tenant_id: str
+    environment: str
     proposal: RollbackProposal
     fingerprint: Fingerprint
+    can_decide: bool
     decision: RecordedDecision | None
+    delivery: DeliveryView | None
 
 
 @dataclass(frozen=True)
@@ -91,10 +108,13 @@ def _session(
         raise _error(503, "The approval store is unavailable.") from None
 
 
-def _proposal_view(cursor: Cursor, scope: RunScope, action_id: UUID) -> ProposalView:
+def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) -> ProposalView:
+    scope = session.scope
     cursor.execute(
         """SELECT proposal.proposal, proposal.fingerprint, decision.decision,
-                  decision.decided_at, decision.revoked_at, task.task_id
+                  decision.decided_at, decision.revoked_at, task.task_id, delivery.result,
+                  COALESCE(delivery.lease_expires_at > statement_timestamp(), false),
+                  enterpriseops_workflow.lock_simulator_permission(%s, 'approve')
              FROM enterpriseops_workflow.rollback_proposals AS proposal
              LEFT JOIN enterpriseops_workflow.rollback_decisions AS decision
                ON (decision.tenant_id, decision.environment, decision.run_id, decision.action_id, decision.version)
@@ -107,21 +127,35 @@ def _proposal_view(cursor: Cursor, scope: RunScope, action_id: UUID) -> Proposal
               AND decision.decision = 'approved'
               AND task.request->>'kind' = 'execute_approved_rollback'
               AND task.request->>'fingerprint' = decision.fingerprint
+             LEFT JOIN enterpriseops_workflow.dispatch_outbox AS delivery
+               ON (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+                   = (task.tenant_id, task.environment, task.run_id, task.task_id)
             WHERE (proposal.tenant_id, proposal.environment, proposal.run_id, proposal.action_id)
                   = (%s, %s, %s, %s)""",
-        (*scope.key, action_id),
+        (session.principal_id, *scope.key, action_id),
     )
     record = cursor.fetchone()
     if record is None:
         raise _error(404, "No proposal exists in this run.")
-    snapshot, fingerprint, decision, decided_at, revoked_at, task_id = record
+    snapshot, fingerprint, decision, decided_at, revoked_at, task_id, result, processing, can_decide = record
     try:
         draft = {key: snapshot[key] for key in RollbackProposal.model_fields}
+        delivery = None
+        if result is not None:
+            delivery = DeliveryView.model_validate(result)
+            if delivery.outcome in {"verified", "verification_failed"} and delivery.verification is None:
+                raise _error(503, "The stored verification is unavailable.")
+        elif task_id is not None:
+            delivery = DeliveryView(outcome="processing" if processing else "queued")
         return ProposalView(
+            tenant_id=scope.tenant_id,
+            environment=scope.environment,
             proposal=RollbackProposal.model_validate_json(json.dumps(draft)),
             fingerprint=fingerprint,
+            can_decide=can_decide,
             decision=RecordedDecision(decision=decision, decided_at=decided_at, revoked_at=revoked_at, task_id=task_id)
             if decision is not None else None,
+            delivery=delivery,
         )
     except (KeyError, ValidationError):
         raise _error(503, "The stored proposal is unavailable.") from None
@@ -133,7 +167,7 @@ def create_approval_router(dsn: str) -> APIRouter:
     @router.get("", operation_id="readRollbackProposal")
     def read_proposal(run_id: UUID, action_id: UUID, credentials: Credential, response: Response) -> ProposalView:
         with _session(dsn, run_id, credentials) as (cursor, session):
-            view = _proposal_view(cursor, session.scope, action_id)
+            view = _proposal_view(cursor, session, action_id)
         response.headers["Cache-Control"] = "no-store"
         return view
 
@@ -142,7 +176,7 @@ def create_approval_router(dsn: str) -> APIRouter:
         run_id: UUID, action_id: UUID, body: ApprovalInput, credentials: Credential, response: Response,
     ) -> RecordedDecision:
         with _session(dsn, run_id, credentials) as (cursor, session):
-            view = _proposal_view(cursor, session.scope, action_id)
+            view = _proposal_view(cursor, session, action_id)
             if (body.version, body.fingerprint) != (view.proposal.version, view.fingerprint):
                 raise _error(409, "The proposal changed. Read it again before deciding.")
             try:
@@ -172,7 +206,7 @@ def create_approval_router(dsn: str) -> APIRouter:
                         raise _error(409, "The rollback operation ID is already in use.") from None
                     task_id = task.task_id
                 else:
-                    existing = _proposal_view(cursor, session.scope, action_id).decision
+                    existing = _proposal_view(cursor, session, action_id).decision
                     if existing is not None:
                         task_id = existing.task_id
         response.headers["Cache-Control"] = "no-store"

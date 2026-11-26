@@ -1,0 +1,105 @@
+import "server-only";
+
+import { z } from "zod";
+
+const uuid = z.uuid();
+export const approvalToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const decisionInput = z.object({
+  version: z.number().int().positive(),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  decision: z.enum(["approved", "rejected"]),
+});
+
+const decisionSchema = z.object({
+  decision: decisionInput.shape.decision,
+  decided_at: z.iso.datetime({ offset: true }),
+  revoked_at: z.iso.datetime({ offset: true }).nullable(),
+  task_id: uuid.nullable(),
+});
+
+const proposalSchema = z.object({
+  tenant_id: z.string(),
+  environment: z.string(),
+  fingerprint: decisionInput.shape.fingerprint,
+  can_decide: z.boolean(),
+  proposal: z.object({
+    action_id: uuid,
+    version: decisionInput.shape.version,
+    service_id: z.string(),
+    expected_revision: z.number().int().positive(),
+    expected_release: z.string(),
+    rollback_release: z.string(),
+    evidence_refs: z.array(z.string()),
+    expires_at: z.iso.datetime({ offset: true }),
+  }),
+  decision: decisionSchema.nullable(),
+  delivery: z.object({
+    outcome: z.enum(["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]),
+    verification: z.object({
+      observed_release: z.string(),
+      observed_revision: z.number().int().positive(),
+      healthy: z.boolean(),
+    }).nullable(),
+  }).nullable(),
+});
+
+export type ProposalView = z.infer<typeof proposalSchema>;
+type DecisionInput = z.infer<typeof decisionInput>;
+type Failure = "session" | "forbidden" | "missing" | "stale" | "unavailable";
+type Result<T> = { ok: true; value: T } | { ok: false; reason: Failure };
+
+export function approvalPath(runId: string, actionId: string) {
+  if (!uuid.safeParse(runId).success || !uuid.safeParse(actionId).success) return null;
+  return `/approvals/${runId}/${actionId}`;
+}
+
+function approvalService() {
+  const baseUrl = process.env.ENTERPRISEOPS_API_URL;
+  if (!baseUrl) return null;
+  try {
+    const url = new URL(baseUrl);
+    if (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+      return url;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function request<T>(
+  runId: string, actionId: string, token: string | undefined, schema: z.ZodType<T>, decision?: DecisionInput,
+): Promise<Result<T>> {
+  const service = approvalService();
+  if (!service) return { ok: false, reason: "unavailable" };
+  if (!approvalPath(runId, actionId)) return { ok: false, reason: "missing" };
+  if (!approvalToken.safeParse(token).success) return { ok: false, reason: "session" };
+  try {
+    const path = `/v1/approval-runs/${runId}/proposals/${actionId}`;
+    const mode = decision ? { method: "POST", body: JSON.stringify(decision) } : {};
+    const response = await fetch(new URL(decision ? path + "/decision" : path, service), {
+      ...mode,
+      headers: { Authorization: `Bearer ${token}`, ...(decision ? { "Content-Type": "application/json" } : {}) },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!response.ok) {
+      const reasons: Partial<Record<number, Failure>> = { 401: "session", 403: "forbidden", 404: "missing", 409: "stale" };
+      return { ok: false, reason: reasons[response.status] ?? "unavailable" };
+    }
+    return { ok: true, value: schema.parse(await response.json()) };
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+export function readRunApproval(runId: string, actionId: string, token?: string): Promise<Result<ProposalView>> {
+  return request(runId, actionId, token, proposalSchema);
+}
+
+export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
+  return request(runId, actionId, token, decisionSchema, decision);
+}
+
+export const approvalCookie = "enterpriseops-approval-session";

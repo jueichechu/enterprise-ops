@@ -742,6 +742,40 @@ select {
   font-size: 15px;
 }
 
+.run-approval .page-title {
+  margin-top: 12px;
+}
+
+.run-approval-panel {
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+
+.run-approval-panel .review-checkbox {
+  margin-top: 0;
+}
+
+.run-approval-access {
+  max-width: 32rem;
+}
+
+.run-approval-access label,
+.run-approval-access input {
+  display: block;
+}
+
+.run-approval-access input {
+  width: 100%;
+  padding: 10px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.run-approval-access form + form {
+  margin-top: 12px;
+}
+
 .inline-actions {
   display: flex;
   gap: 10px;

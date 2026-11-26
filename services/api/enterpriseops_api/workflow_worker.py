@@ -1,6 +1,7 @@
 """Process one authorized local workflow delivery."""
 
 import argparse
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ import psycopg
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from .deployments import read_deployment
-from .workflow_intake import LeaseLost, RunScope, TaskResult, claim_task, complete_task, get_task_result
+from .simulator import RollbackRejected, execute_queued_rollback, verify_rollback
+from .workflow_intake import LeaseLost, RunScope, TaskLease, TaskResult, claim_task, complete_task, get_task_result
 
 
 class DeploymentRead(BaseModel):
@@ -27,24 +29,57 @@ def process_delivery(
     connection: psycopg.Connection,
     scope: RunScope,
     task_id: UUID,
-    evidence_database: Path,
+    evidence_database: Path | None,
+    *,
+    rollback_executor: UUID | None = None,
+    rollback_verifier: UUID | None = None,
 ) -> TaskResult | None:
     lease = claim_task(connection, scope, task_id)
     if lease is None:
         return get_task_result(connection, scope, task_id)
 
-    result: dict[str, JsonValue]
+    if lease.request.get("kind") == "execute_approved_rollback":
+        if rollback_executor is None or rollback_verifier is None:
+            raise ValueError("The rollback worker needs configured executor and verifier identities.")
+        result = _process_rollback(connection, scope, lease, rollback_executor, rollback_verifier)
+    else:
+        result = _read_evidence(scope, lease, evidence_database)
+    return complete_task(connection, scope, lease, result)
+
+
+def _read_evidence(scope: RunScope, lease: TaskLease, evidence_database: Path | None) -> dict[str, JsonValue]:
     try:
         request = DeploymentRead.model_validate(lease.request)
     except ValidationError:
-        result = {"outcome": "invalid_request"}
-    else:
-        evidence = read_deployment(evidence_database, scope.tenant_id, request.incident_id)
-        if evidence is None:
-            result = {"outcome": "not_found"}
-        else:
-            result = {"outcome": "found", "evidence": evidence.model_dump(mode="json")}
-    return complete_task(connection, scope, lease, result)
+        return {"outcome": "invalid_request"}
+    if evidence_database is None:
+        raise ValueError("Deployment reads require an evidence database.")
+    evidence = read_deployment(evidence_database, scope.tenant_id, request.incident_id)
+    if evidence is None:
+        return {"outcome": "not_found"}
+    return {"outcome": "found", "evidence": evidence.model_dump(mode="json")}
+
+
+def _process_rollback(
+    connection: psycopg.Connection, scope: RunScope, lease: TaskLease, executor_id: UUID, verifier_id: UUID,
+) -> dict[str, JsonValue]:
+    try:
+        receipt, proposal = execute_queued_rollback(connection, scope, executor_id, lease)
+    except ValidationError:
+        return {"outcome": "invalid_request"}
+    except RollbackRejected as error:
+        return {"outcome": "blocked", "reason": str(error)}
+
+    verification = verify_rollback(connection, scope, verifier_id, proposal)
+    if verification is None:
+        raise ValueError("The rollback receipt is unavailable for verification.")
+    return {
+        "outcome": "verified" if verification.verified else "verification_failed",
+        "receipt": asdict(receipt) | {
+            "operation_id": str(receipt.operation_id), "executed_at": receipt.executed_at.isoformat(),
+        },
+        "verification": asdict(verification),
+    }
 
 
 def main() -> None:
@@ -53,15 +88,21 @@ def main() -> None:
     parser.add_argument("--environment", required=True)
     parser.add_argument("--run-id", type=UUID, required=True)
     parser.add_argument("--task-id", type=UUID, required=True)
-    parser.add_argument("--evidence-db", type=Path, required=True)
+    parser.add_argument("--evidence-db", type=Path, help="SQLite file for deployment evidence reads")
     args = parser.parse_args()
     dsn = os.environ.get("ENTERPRISEOPS_WORKFLOW_DSN")
     if not dsn:
         parser.error("Set ENTERPRISEOPS_WORKFLOW_DSN to the worker's PostgreSQL connection string.")
     try:
         scope = RunScope(args.tenant, args.environment, args.run_id)
+        executor = os.environ.get("ENTERPRISEOPS_ROLLBACK_EXECUTOR_ID")
+        verifier = os.environ.get("ENTERPRISEOPS_ROLLBACK_VERIFIER_ID")
         with psycopg.connect(dsn, connect_timeout=5) as connection:
-            result = process_delivery(connection, scope, args.task_id, args.evidence_db)
+            result = process_delivery(
+                connection, scope, args.task_id, args.evidence_db,
+                rollback_executor=UUID(executor) if executor else None,
+                rollback_verifier=UUID(verifier) if verifier else None,
+            )
     except (psycopg.Error, sqlite3.Error, ValueError, LeaseLost):
         parser.exit(1, "The workflow delivery could not be completed.\n")
 

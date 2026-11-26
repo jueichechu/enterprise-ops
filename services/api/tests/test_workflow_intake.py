@@ -22,6 +22,7 @@ ADMIN = "eops_test_admin"
 WORKER = "eops_worker"
 SIMULATOR = "eops_simulator"
 APPROVAL_API = "eops_approval_api"
+ROLLBACK_WORKER = "eops_rollback_worker"
 POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
 
 
@@ -89,6 +90,7 @@ class TestDatabase:
         with self.connect(ADMIN) as connection:
             connection.execute("CREATE ROLE eops_simulator LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_approval_api LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("CREATE ROLE eops_rollback_worker LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("SET ROLE eops_migration")
             connection.execute((MIGRATIONS / "0003_approved_rollback.sql").read_text())
             connection.execute((MIGRATIONS / "0004_approval_run_sessions.sql").read_text())
@@ -112,6 +114,19 @@ class TestDatabase:
                 GRANT SELECT ON enterpriseops_workflow.rollback_proposals, enterpriseops_workflow.rollback_decisions
                     TO eops_approval_api;
                 GRANT INSERT ON enterpriseops_workflow.rollback_decisions TO eops_approval_api;
+                GRANT SELECT, INSERT ON enterpriseops_workflow.accepted_tasks TO eops_approval_api;
+                GRANT INSERT ON enterpriseops_workflow.dispatch_outbox TO eops_approval_api;
+                GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_rollback_worker;
+                GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_rollback_proposal(uuid),
+                    enterpriseops_workflow.lock_simulator_permission(uuid, text) TO eops_rollback_worker;
+                GRANT SELECT ON enterpriseops_workflow.accepted_tasks, enterpriseops_workflow.dispatch_outbox,
+                    enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.rollback_receipts,
+                    enterpriseops_workflow.simulator_deployments TO eops_rollback_worker;
+                GRANT UPDATE (lease_version, lease_expires_at, completed_at, result)
+                    ON enterpriseops_workflow.dispatch_outbox TO eops_rollback_worker;
+                GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO eops_rollback_worker;
+                GRANT UPDATE (release, revision, healthy)
+                    ON enterpriseops_workflow.simulator_deployments TO eops_rollback_worker;
             """)
 
     def dispatch_count(self, task_id):

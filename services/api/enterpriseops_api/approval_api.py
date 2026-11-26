@@ -15,14 +15,16 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import psycopg
 from psycopg import Cursor
 from psycopg.rows import tuple_row
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .simulator import Decision, RollbackForbidden, RollbackProposal, RollbackRejected, Version, record_rollback_decision
-from .workflow_intake import RunScope, bind_run_scope, workflow_transaction
+from .simulator import (
+    Decision, Fingerprint, RollbackDelivery, RollbackForbidden, RollbackProposal, RollbackRejected,
+    Version, record_rollback_decision,
+)
+from .workflow_intake import OperationConflict, RunScope, bind_run_scope, enqueue_task, workflow_transaction
 
 
 Credential = Annotated[HTTPAuthorizationCredentials | None, Security(HTTPBearer(auto_error=False))]
-Fingerprint = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class ApprovalInput(BaseModel):
@@ -37,6 +39,7 @@ class RecordedDecision(BaseModel):
     decision: Decision
     decided_at: datetime
     revoked_at: datetime | None
+    task_id: UUID | None = None
 
 
 class ProposalView(BaseModel):
@@ -90,12 +93,20 @@ def _session(
 
 def _proposal_view(cursor: Cursor, scope: RunScope, action_id: UUID) -> ProposalView:
     cursor.execute(
-        """SELECT proposal.proposal, proposal.fingerprint, decision.decision, decision.decided_at, decision.revoked_at
+        """SELECT proposal.proposal, proposal.fingerprint, decision.decision,
+                  decision.decided_at, decision.revoked_at, task.task_id
              FROM enterpriseops_workflow.rollback_proposals AS proposal
              LEFT JOIN enterpriseops_workflow.rollback_decisions AS decision
                ON (decision.tenant_id, decision.environment, decision.run_id, decision.action_id, decision.version)
                    = (proposal.tenant_id, proposal.environment, proposal.run_id, proposal.action_id, proposal.version)
               AND decision.fingerprint = proposal.fingerprint
+             LEFT JOIN enterpriseops_workflow.accepted_tasks AS task
+               ON (task.tenant_id, task.environment, task.run_id, task.operation_id)
+                   = (decision.tenant_id, decision.environment, decision.run_id,
+                      (decision.proposal->>'operation_id')::uuid)
+              AND decision.decision = 'approved'
+              AND task.request->>'kind' = 'execute_approved_rollback'
+              AND task.request->>'fingerprint' = decision.fingerprint
             WHERE (proposal.tenant_id, proposal.environment, proposal.run_id, proposal.action_id)
                   = (%s, %s, %s, %s)""",
         (*scope.key, action_id),
@@ -103,13 +114,13 @@ def _proposal_view(cursor: Cursor, scope: RunScope, action_id: UUID) -> Proposal
     record = cursor.fetchone()
     if record is None:
         raise _error(404, "No proposal exists in this run.")
-    snapshot, fingerprint, decision, decided_at, revoked_at = record
+    snapshot, fingerprint, decision, decided_at, revoked_at, task_id = record
     try:
         draft = {key: snapshot[key] for key in RollbackProposal.model_fields}
         return ProposalView(
             proposal=RollbackProposal.model_validate_json(json.dumps(draft)),
             fingerprint=fingerprint,
-            decision=RecordedDecision(decision=decision, decided_at=decided_at, revoked_at=revoked_at)
+            decision=RecordedDecision(decision=decision, decided_at=decided_at, revoked_at=revoked_at, task_id=task_id)
             if decision is not None else None,
         )
     except (KeyError, ValidationError):
@@ -135,7 +146,7 @@ def create_approval_router(dsn: str) -> APIRouter:
             if (body.version, body.fingerprint) != (view.proposal.version, view.fingerprint):
                 raise _error(409, "The proposal changed. Read it again before deciding.")
             try:
-                decided_at, revoked_at = record_rollback_decision(
+                decided_at, revoked_at, created = record_rollback_decision(
                     cursor, session.scope, session.principal_id, view.proposal, body.decision,
                     session_expires_at=session.expires_at,
                 )
@@ -143,7 +154,30 @@ def create_approval_router(dsn: str) -> APIRouter:
                 raise _error(403, "This session cannot decide approvals in this run.") from None
             except RollbackRejected:
                 raise _error(409, "The decision could not be recorded for this proposal.") from None
+
+            task_id = None
+            if body.decision == "approved":
+                cursor.execute("SELECT %s > statement_timestamp()", (view.proposal.expires_at,))
+                active, = cursor.fetchone()
+                if revoked_at is None and (created or active):
+                    delivery = RollbackDelivery(
+                        schema_version=1, kind="execute_approved_rollback",
+                        proposal=view.proposal, fingerprint=view.fingerprint,
+                    )
+                    try:
+                        task = enqueue_task(
+                            cursor, session.scope, view.proposal.operation_id, delivery.model_dump(mode="json"),
+                        )
+                    except OperationConflict:
+                        raise _error(409, "The rollback operation ID is already in use.") from None
+                    task_id = task.task_id
+                else:
+                    existing = _proposal_view(cursor, session.scope, action_id).decision
+                    if existing is not None:
+                        task_id = existing.task_id
         response.headers["Cache-Control"] = "no-store"
-        return RecordedDecision(decision=body.decision, decided_at=decided_at, revoked_at=revoked_at)
+        return RecordedDecision(
+            decision=body.decision, decided_at=decided_at, revoked_at=revoked_at, task_id=task_id,
+        )
 
     return router

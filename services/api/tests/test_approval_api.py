@@ -1,18 +1,26 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
 from secrets import token_urlsafe
+import subprocess
+import sys
 import unittest
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege, LockNotAvailable
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.simulator import RollbackProposal, publish_rollback
-from enterpriseops_api.workflow_intake import RunScope
-from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, SIMULATOR, temporary_postgres
+from enterpriseops_api.simulator import (
+    RollbackProposal, decide_rollback, execute_queued_rollback, publish_rollback, revoke_rollback,
+)
+from enterpriseops_api.workflow_intake import LeaseLost, RunScope, claim_task, get_task_result
+from enterpriseops_api.workflow_worker import process_delivery
+from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, ROLLBACK_WORKER, SIMULATOR, temporary_postgres
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE, "Requires local PostgreSQL tools and a non-root Unix account")
@@ -26,6 +34,7 @@ class ApprovalApiTest(unittest.TestCase):
     def setUp(self):
         self.scope = RunScope("northstar-commerce", "demo", uuid4())
         self.proposer, self.approver = uuid4(), uuid4()
+        self.executor, self.verifier = uuid4(), uuid4()
         self.proposal = RollbackProposal(
             action_id=uuid4(), version=1, operation_id=uuid4(), service_id="checkout-api",
             expected_revision=1, expected_release="v2.8.1", rollback_release="v2.8.0",
@@ -36,8 +45,17 @@ class ApprovalApiTest(unittest.TestCase):
             connection.execute(
                 """INSERT INTO enterpriseops_workflow.simulator_permissions
                            (tenant_id, environment, run_id, principal_id, permission)
-                   VALUES (%s, %s, %s, %s, 'propose'), (%s, %s, %s, %s, 'approve')""",
-                (*self.scope.key, self.proposer, *self.scope.key, self.approver),
+                   VALUES (%s, %s, %s, %s, 'propose'), (%s, %s, %s, %s, 'approve'),
+                          (%s, %s, %s, %s, 'execute'), (%s, %s, %s, %s, 'verify')""",
+                (*self.scope.key, self.proposer, *self.scope.key, self.approver,
+                 *self.scope.key, self.executor, *self.scope.key, self.verifier),
+            )
+            connection.execute(
+                """INSERT INTO enterpriseops_workflow.simulator_deployments
+                           (tenant_id, environment, run_id, service_id, release, rollback_release,
+                            revision, healthy, rollback_healthy)
+                   VALUES (%s, %s, %s, 'checkout-api', 'v2.8.1', 'v2.8.0', 1, false, true)""",
+                self.scope.key,
             )
         with self.database.connect(SIMULATOR) as connection:
             self.fingerprint = publish_rollback(connection, self.scope, self.proposer, self.proposal)
@@ -70,6 +88,7 @@ class ApprovalApiTest(unittest.TestCase):
         first = self.client.post(self.path + "/decision", headers=headers, json=self.body)
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(first.json()["decision"], "approved")
+        task_id = UUID(first.json()["task_id"])
         replay = self.client.post(self.path + "/decision", headers=headers, json=self.body)
         self.assertEqual(replay.json(), first.json())
         self.assertEqual(self.client.get(self.path, headers=headers).json()["decision"], first.json())
@@ -79,6 +98,8 @@ class ApprovalApiTest(unittest.TestCase):
                 (self.scope.run_id,),
             ).fetchall()
         self.assertEqual(stored, [(self.approver,)])
+        self.assertEqual(self.database.dispatch_count(task_id), 1)
+        self.assertEqual(self.target(), ("v2.8.1", 1, 0))
 
     def test_missing_unknown_expired_revoked_and_wrong_run_tokens_are_denied(self):
         for headers in (
@@ -122,12 +143,164 @@ class ApprovalApiTest(unittest.TestCase):
         )
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["decision"], "rejected")
+        self.assertIsNone(result.json()["task_id"])
         with self.database.connect(ADMIN) as connection:
             decisions = connection.execute(
                 "SELECT version, decision FROM enterpriseops_workflow.rollback_decisions WHERE run_id = %s",
                 (self.scope.run_id,),
             ).fetchall()
         self.assertEqual(decisions, [(2, "rejected")])
+
+    def approve(self):
+        response = self.client.post(self.path + "/decision", headers=self.credentials(), json=self.body)
+        self.assertEqual(response.status_code, 200, response.text)
+        return UUID(response.json()["task_id"])
+
+    def target(self):
+        with self.database.connect(ADMIN) as connection:
+            return connection.execute(
+                """SELECT release, revision,
+                          (SELECT count(*) FROM enterpriseops_workflow.rollback_receipts WHERE run_id = %s)
+                   FROM enterpriseops_workflow.simulator_deployments WHERE run_id = %s""",
+                (self.scope.run_id, self.scope.run_id),
+            ).fetchone()
+
+    def expire(self, task_id):
+        with self.database.connect(ADMIN) as connection:
+            connection.execute(
+                """UPDATE enterpriseops_workflow.dispatch_outbox
+                      SET lease_expires_at = statement_timestamp() - interval '1 second'
+                    WHERE task_id = %s""",
+                (task_id,),
+            )
+
+    def process(self, task_id):
+        with self.database.connect(ROLLBACK_WORKER) as worker:
+            return process_delivery(
+                worker, self.scope, task_id, None, rollback_executor=self.executor, rollback_verifier=self.verifier,
+            )
+
+    def test_approval_rolls_back_when_outbox_write_fails(self):
+        headers = self.credentials()
+        with self.database.connect(ADMIN) as admin:
+            admin.execute("REVOKE INSERT ON enterpriseops_workflow.dispatch_outbox FROM eops_approval_api")
+            try:
+                response = self.client.post(self.path + "/decision", headers=headers, json=self.body)
+                self.assertEqual(response.status_code, 503)
+                self.assertIsNone(self.client.get(self.path, headers=headers).json()["decision"])
+                accepted, = admin.execute(
+                    "SELECT count(*) FROM enterpriseops_workflow.accepted_tasks WHERE run_id = %s",
+                    (self.scope.run_id,),
+                ).fetchone()
+                self.assertEqual(accepted, 0)
+            finally:
+                admin.execute("GRANT INSERT ON enterpriseops_workflow.dispatch_outbox TO eops_approval_api")
+
+    def test_replaying_a_preexisting_approval_queues_it_once(self):
+        with self.database.connect(SIMULATOR) as connection:
+            decide_rollback(connection, self.scope, self.approver, self.proposal, "approved")
+        proposal = self.client.get(self.path, headers=self.credentials()).json()
+        self.assertIsNone(proposal["decision"]["task_id"])
+        task_id = self.approve()
+        self.assertEqual(self.approve(), task_id)
+        self.assertEqual(self.database.dispatch_count(task_id), 1)
+
+    def test_worker_cli_executes_verifies_and_replays_across_restart(self):
+        task_id = self.approve()
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=ROLLBACK_WORKER)
+        env = os.environ | {
+            "ENTERPRISEOPS_WORKFLOW_DSN": dsn,
+            "ENTERPRISEOPS_ROLLBACK_EXECUTOR_ID": str(self.executor),
+            "ENTERPRISEOPS_ROLLBACK_VERIFIER_ID": str(self.verifier),
+        }
+        command = [
+            sys.executable, "-m", "enterpriseops_api.workflow_worker", "--tenant", self.scope.tenant_id,
+            "--environment", self.scope.environment, "--run-id", str(self.scope.run_id), "--task-id", str(task_id),
+        ]
+        first = json.loads(subprocess.check_output(command, env=env, text=True, timeout=10))
+        self.assertEqual(first["result"]["outcome"], "verified")
+        self.assertEqual(first["result"]["verification"]["observed_release"], "v2.8.0")
+        self.database.stop()
+        self.database.start()
+        replay = json.loads(subprocess.check_output(command, env=env, text=True, timeout=10))
+        self.assertEqual(replay, first)
+        self.assertEqual(self.target(), ("v2.8.0", 2, 1))
+
+    def test_worker_blocks_a_rollback_revoked_after_enqueue(self):
+        task_id = self.approve()
+        with self.database.connect(SIMULATOR) as connection:
+            revoke_rollback(connection, self.scope, self.approver, self.proposal)
+        result = self.process(task_id)
+        self.assertEqual(result.result["outcome"], "blocked")
+        self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+
+    def test_worker_records_unhealthy_verification_separately_from_execution(self):
+        task_id = self.approve()
+        with self.database.connect(ADMIN) as admin:
+            admin.execute(
+                "UPDATE enterpriseops_workflow.simulator_deployments SET rollback_healthy = false WHERE run_id = %s",
+                (self.scope.run_id,),
+            )
+        result = self.process(task_id)
+        self.assertEqual(result.result["outcome"], "verification_failed")
+        self.assertEqual(self.target(), ("v2.8.0", 2, 1))
+
+    def test_worker_recovers_an_effect_committed_before_result_was_recorded(self):
+        task_id = self.approve()
+        with self.database.connect(ROLLBACK_WORKER) as worker:
+            lease = claim_task(worker, self.scope, task_id)
+            receipt, _ = execute_queued_rollback(worker, self.scope, self.executor, lease)
+            self.assertIsNone(get_task_result(worker, self.scope, task_id))
+        self.expire(task_id)
+        result = self.process(task_id)
+        self.assertEqual(result.result["receipt"]["executed_at"], receipt.executed_at.isoformat())
+        self.assertEqual(result.result["outcome"], "verified")
+        self.assertEqual(self.target(), ("v2.8.0", 2, 1))
+
+    def test_expired_or_forged_lease_cannot_authorize_execution(self):
+        task_id = self.approve()
+        with self.database.connect(ROLLBACK_WORKER) as worker:
+            lease = claim_task(worker, self.scope, task_id)
+            with self.assertRaises(LeaseLost):
+                execute_queued_rollback(worker, self.scope, self.executor, replace(lease, version=lease.version + 1))
+            self.expire(task_id)
+            with self.assertRaises(LeaseLost):
+                execute_queued_rollback(worker, self.scope, self.executor, lease)
+        self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+
+    def test_lease_expiry_during_execution_rolls_back_effect_and_receipt(self):
+        task_id = self.approve()
+        with self.database.connect(ADMIN) as admin, self.database.connect(ROLLBACK_WORKER) as worker:
+            lease = claim_task(worker, self.scope, task_id)
+            admin.execute("""
+                CREATE FUNCTION enterpriseops_workflow.test_expire_on_receipt()
+                RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    UPDATE enterpriseops_workflow.dispatch_outbox AS delivery
+                       SET lease_expires_at = statement_timestamp() - interval '1 second'
+                      FROM enterpriseops_workflow.accepted_tasks AS task
+                     WHERE (task.tenant_id, task.environment, task.run_id, task.operation_id)
+                           = (NEW.tenant_id, NEW.environment, NEW.run_id, NEW.operation_id)
+                       AND (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+                           = (task.tenant_id, task.environment, task.run_id, task.task_id);
+                    RETURN NEW;
+                END
+                $$;
+                CREATE TRIGGER test_expire_on_receipt BEFORE INSERT ON enterpriseops_workflow.rollback_receipts
+                    FOR EACH ROW EXECUTE FUNCTION enterpriseops_workflow.test_expire_on_receipt();
+            """)
+            try:
+                with self.assertRaises(LeaseLost):
+                    execute_queued_rollback(worker, self.scope, self.executor, lease)
+                self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+                self.assertIsNone(get_task_result(worker, self.scope, task_id))
+            finally:
+                admin.execute("""
+                    DROP TRIGGER test_expire_on_receipt ON enterpriseops_workflow.rollback_receipts;
+                    DROP FUNCTION enterpriseops_workflow.test_expire_on_receipt();
+                """)
+        self.expire(task_id)
+        self.assertEqual(self.process(task_id).result["outcome"], "verified")
 
     def test_api_database_role_cannot_issue_sessions_edit_proposals_or_execute_rollbacks(self):
         with self.database.connect(APPROVAL_API) as connection:

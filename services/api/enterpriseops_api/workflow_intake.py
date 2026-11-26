@@ -92,39 +92,49 @@ def accept_task(
     request: dict[str, JsonValue],
 ) -> AcceptedTask:
     """Return the original committed receipt on a replay with the same normalized request."""
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        return enqueue_task(cursor, scope, operation_id, request)
+
+
+def enqueue_task(
+    cursor: Cursor,
+    scope: RunScope,
+    operation_id: UUID,
+    request: dict[str, JsonValue],
+) -> AcceptedTask:
+    """Enqueue work inside the caller's run-scoped transaction."""
     key = (*scope.key, operation_id)
     payload = Jsonb(request)
-    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+    cursor.execute(
+        """INSERT INTO enterpriseops_workflow.accepted_tasks
+                   (tenant_id, environment, run_id, operation_id, request)
+           VALUES (%s, %s, %s, %s, %s)
+           ON CONFLICT (tenant_id, environment, run_id, operation_id) DO NOTHING
+           RETURNING task_id, operation_id, accepted_at""",
+        (*key, payload),
+    )
+    inserted = cursor.fetchone()
+    if inserted is not None:
         cursor.execute(
-            """INSERT INTO enterpriseops_workflow.accepted_tasks
-                       (tenant_id, environment, run_id, operation_id, request)
-               VALUES (%s, %s, %s, %s, %s)
-               ON CONFLICT (tenant_id, environment, run_id, operation_id) DO NOTHING
-               RETURNING task_id, operation_id, accepted_at""",
-            (*key, payload),
+            """INSERT INTO enterpriseops_workflow.dispatch_outbox
+                       (tenant_id, environment, run_id, task_id)
+               VALUES (%s, %s, %s, %s)""",
+            (*scope.key, inserted[0]),
         )
-        inserted = cursor.fetchone()
-        if inserted is not None:
-            cursor.execute(
-                """INSERT INTO enterpriseops_workflow.dispatch_outbox
-                           (tenant_id, environment, run_id, task_id)
-                   VALUES (%s, %s, %s, %s)""",
-                (*scope.key, inserted[0]),
-            )
-            return AcceptedTask(*inserted)
+        return AcceptedTask(*inserted)
 
-        # A concurrent insert can win after our INSERT snapshot. This SELECT gets a new snapshot.
-        cursor.execute(
-            """SELECT task_id, operation_id, accepted_at
-                 FROM enterpriseops_workflow.accepted_tasks
-                WHERE tenant_id = %s AND environment = %s AND run_id = %s AND operation_id = %s
-                  AND request = %s""",
-            (*key, payload),
-        )
-        existing = cursor.fetchone()
-        if existing is None:
-            raise OperationConflict("This operation ID was already accepted with a different request.")
-        return AcceptedTask(*existing)
+    # A concurrent insert can win after our INSERT snapshot. This SELECT gets a new snapshot.
+    cursor.execute(
+        """SELECT task_id, operation_id, accepted_at
+             FROM enterpriseops_workflow.accepted_tasks
+            WHERE tenant_id = %s AND environment = %s AND run_id = %s AND operation_id = %s
+              AND request = %s""",
+        (*key, payload),
+    )
+    existing = cursor.fetchone()
+    if existing is None:
+        raise OperationConflict("This operation ID was already accepted with a different request.")
+    return AcceptedTask(*existing)
 
 
 def get_task(connection: Connection, scope: RunScope, task_id: UUID) -> AcceptedTask | None:
@@ -147,6 +157,25 @@ def _lock_delivery(cursor: Cursor, scope: RunScope, task_id: UUID) -> bool:
         (*scope.key, task_id),
     )
     return cursor.fetchone() is not None
+
+
+def require_current_lease(cursor: Cursor, scope: RunScope, lease: TaskLease, operation_id: UUID) -> None:
+    """Lock the delivery and check its lease before committing a transactional effect."""
+    if not _lock_delivery(cursor, scope, lease.task_id):
+        raise LeaseLost("No delivery is available in this run for the supplied lease.")
+    cursor.execute(
+        """SELECT 1 FROM enterpriseops_workflow.dispatch_outbox AS delivery
+             JOIN enterpriseops_workflow.accepted_tasks AS accepted
+                ON (accepted.tenant_id, accepted.environment, accepted.run_id, accepted.task_id)
+                   = (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+            WHERE (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
+                   = (%s, %s, %s, %s)
+              AND delivery.lease_version = %s AND delivery.lease_expires_at > statement_timestamp()
+              AND accepted.operation_id = %s AND accepted.request = %s""",
+        (*scope.key, lease.task_id, lease.version, operation_id, Jsonb(lease.request)),
+    )
+    if cursor.fetchone() is None:
+        raise LeaseLost("The lease expired, was replaced, or does not match the queued operation.")
 
 
 def claim_task(

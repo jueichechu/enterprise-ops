@@ -102,4 +102,30 @@ export function submitRunDecision(runId: string, actionId: string, token: string
   return request(runId, actionId, token, decisionSchema, decision);
 }
 
+const issuedSession = z.object({ token: approvalToken, expires_at: z.iso.datetime({ offset: true }) });
+
+export async function issueRunReviewSession(runId: string, idToken: string): Promise<Result<z.infer<typeof issuedSession>>> {
+  const service = approvalService();
+  if (!service || !uuid.safeParse(runId).success) return { ok: false, reason: "unavailable" };
+  try {
+    const response = await fetch(new URL(`/v1/approval-runs/${runId}/sessions`, service), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(7000),
+    });
+    if (response.status === 401) return { ok: false, reason: "session" };
+    if (response.status === 403) return { ok: false, reason: "forbidden" };
+    if (!response.ok) return { ok: false, reason: "unavailable" };
+    return { ok: true, value: issuedSession.parse(await response.json()) };
+  } catch {
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
 export const approvalCookie = "enterpriseops-approval-session";
+
+export function approvalCookieOptions(runId: string) {
+  return { path: `/approvals/${runId}`, httpOnly: true, sameSite: "strict", secure: true } as const;
+}

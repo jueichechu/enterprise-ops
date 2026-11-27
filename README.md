@@ -2,7 +2,7 @@
 
 Evidence-based incident investigation and enterprise integration readiness, with explicit approval before customer-system changes.
 
-**Current state** · The web application covers incident investigation, the incident queue, approvals, and run history. The local evidence service can supply a synthetic deployment record for each sample customer. Approval and recovery still run in the browser simulator. The integration readiness workflow and cloud deployment are planned.
+**Current state** · The web application covers incident investigation, the incident queue, approvals, and run history. The sample workspace uses synthetic deployment records and a browser simulator. Provisioned review runs support OpenID Connect sign-in, durable approvals, and simulator verification through a local worker. This flow has been verified with a test identity provider. The integration readiness workflow and cloud deployment are planned.
 
 ## Product
 

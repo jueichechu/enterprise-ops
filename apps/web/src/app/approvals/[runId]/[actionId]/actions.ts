@@ -2,7 +2,10 @@
 
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { approvalCookie, approvalPath, approvalToken, decisionInput, readRunApproval, submitRunDecision } from "@/lib/run-approvals";
+import {
+  approvalCookie, approvalCookieOptions, approvalPath, approvalToken, decisionInput, readRunApproval, submitRunDecision,
+} from "@/lib/run-approvals";
+import { reviewFlowCookie, reviewFlowCookieOptions, reviewSignIn, startReviewSignIn } from "@/lib/review-sign-in";
 
 async function actionPath(runId: string, actionId: string) {
   const path = approvalPath(runId, actionId);
@@ -12,8 +15,13 @@ async function actionPath(runId: string, actionId: string) {
   return path;
 }
 
-function sessionOptions(runId: string) {
-  return { path: `/approvals/${runId}`, httpOnly: true, sameSite: "strict", secure: true } as const;
+export async function signInToRunApproval(runId: string, actionId: string) {
+  const path = await actionPath(runId, actionId);
+  const signIn = reviewSignIn();
+  if (!signIn || (await headers()).get("origin") !== signIn.origin) redirect(path + "?notice=request");
+  const { flow, destination } = await startReviewSignIn(signIn, runId, actionId);
+  (await cookies()).set(reviewFlowCookie, JSON.stringify(flow), reviewFlowCookieOptions);
+  redirect(destination.href);
 }
 
 export async function connectRunApproval(runId: string, actionId: string, form: FormData) {
@@ -23,7 +31,7 @@ export async function connectRunApproval(runId: string, actionId: string, form: 
   if (!token.success) redirect(path + "?notice=session");
   const lookup = await readRunApproval(runId, actionId, token.data);
   if (!lookup.ok) redirect(path + "?notice=" + lookup.reason);
-  (await cookies()).set(approvalCookie, token.data, { ...sessionOptions(runId), maxAge: 900 });
+  (await cookies()).set(approvalCookie, token.data, { ...approvalCookieOptions(runId), maxAge: 900 });
   redirect(path);
 }
 
@@ -39,7 +47,7 @@ export async function decideRunApproval(
   const jar = await cookies();
   const outcome = await submitRunDecision(runId, actionId, jar.get(approvalCookie)?.value, decision.data);
   if (!outcome.ok) {
-    if (outcome.reason === "session") jar.set(approvalCookie, "", { ...sessionOptions(runId), maxAge: 0 });
+    if (outcome.reason === "session") jar.set(approvalCookie, "", { ...approvalCookieOptions(runId), maxAge: 0 });
     redirect(path + "?notice=" + outcome.reason);
   }
   redirect(path);
@@ -47,6 +55,6 @@ export async function decideRunApproval(
 
 export async function disconnectRunApproval(runId: string, actionId: string) {
   const path = await actionPath(runId, actionId);
-  (await cookies()).set(approvalCookie, "", { ...sessionOptions(runId), maxAge: 0 });
+  (await cookies()).set(approvalCookie, "", { ...approvalCookieOptions(runId), maxAge: 0 });
   redirect(path);
 }

@@ -2,8 +2,9 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { StatusLabel, VersionChange } from "@/components/workflow-ui";
+import { reviewSignIn } from "@/lib/review-sign-in";
 import { approvalCookie, approvalPath, readRunApproval, type ProposalView } from "@/lib/run-approvals";
-import { connectRunApproval, decideRunApproval, disconnectRunApproval } from "./actions";
+import { connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
 
 const messages: Record<string, string> = {
   session: "This session is invalid or expired. Enter a current review token.",
@@ -13,6 +14,8 @@ const messages: Record<string, string> = {
   unavailable: "The approval service is unavailable. Refresh to try again.",
   request: "This request could not be verified. Refresh before continuing.",
   review: "Confirm that you reviewed the change before approving.",
+  signin: "Sign-in could not be verified. Try signing in again.",
+  membership: "This account needs review access for this run.",
 };
 
 const deadlineFormat = new Intl.DateTimeFormat("en-US", {
@@ -46,6 +49,7 @@ export default async function RunApprovalPage({ params, searchParams }: {
   const jar = await cookies();
   const token = jar.get(approvalCookie)?.value;
   const result = await readRunApproval(runId, actionId, token);
+  const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
 
   return (
     <div className="standard-page run-approval">
@@ -55,14 +59,21 @@ export default async function RunApprovalPage({ params, searchParams }: {
       {!result.ok ? (
         <section className="panel run-approval-access">
           {result.reason === "session" ? (
-            <form action={connectRunApproval.bind(null, runId, actionId)}>
+            <>
               {token && !notice && <p role="alert">{messages.session}</p>}
-              <label htmlFor="approval-token">Run review token</label>
-              <input id="approval-token" name="token" type="password" autoComplete="off"
-                aria-describedby="approval-token-help" required />
-              <p id="approval-token-help" className="muted">Use the token issued for this simulator run.</p>
-              <button className="button primary" type="submit">Open review</button>
-            </form>
+              {canSignIn && (
+                <form action={signInToRunApproval.bind(null, runId, actionId)}>
+                  <button className="button primary" type="submit">Sign in to review</button>
+                </form>
+              )}
+              <form action={connectRunApproval.bind(null, runId, actionId)}>
+                <label htmlFor="approval-token">Run review token</label>
+                <input id="approval-token" name="token" type="password" autoComplete="off"
+                  aria-describedby="approval-token-help" required />
+                <p id="approval-token-help" className="muted">Use the token issued for this simulator run.</p>
+                <button className={canSignIn ? "button secondary" : "button primary"} type="submit">Open review</button>
+              </form>
+            </>
           ) : (
             <>
               <p role="status">{messages[result.reason]}</p>

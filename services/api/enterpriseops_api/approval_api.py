@@ -72,7 +72,7 @@ class ApprovalSession:
     expires_at: datetime
 
 
-def _error(status: int, detail: str) -> HTTPException:
+def approval_error(status: int, detail: str) -> HTTPException:
     headers = {"Cache-Control": "no-store"}
     if status == 401:
         headers["WWW-Authenticate"] = "Bearer"
@@ -84,7 +84,7 @@ def _session(
     dsn: str, run_id: UUID, credentials: HTTPAuthorizationCredentials | None,
 ) -> Iterator[tuple[Cursor, ApprovalSession]]:
     if credentials is None or not re.fullmatch(r"[A-Za-z0-9_-]{43}", credentials.credentials):
-        raise _error(401, "A valid run session is required.")
+        raise approval_error(401, "A valid run session is required.")
     digest = sha256(credentials.credentials.encode()).digest()
     try:
         with psycopg.connect(dsn, connect_timeout=5) as connection, workflow_transaction(connection):
@@ -95,7 +95,7 @@ def _session(
                 )
                 record = cursor.fetchone()
                 if record is None:
-                    raise _error(401, "A valid run session is required.")
+                    raise approval_error(401, "A valid run session is required.")
                 tenant, environment, principal_id, expires_at = record
                 session = ApprovalSession(RunScope(tenant, environment, run_id), principal_id, expires_at)
                 bind_run_scope(connection, session.scope)
@@ -103,9 +103,9 @@ def _session(
                 cursor.execute("SELECT %s > statement_timestamp()", (session.expires_at,))
                 active, = cursor.fetchone()
                 if not active:
-                    raise _error(401, "A valid run session is required.")
+                    raise approval_error(401, "A valid run session is required.")
     except psycopg.Error:
-        raise _error(503, "The approval store is unavailable.") from None
+        raise approval_error(503, "The approval store is unavailable.") from None
 
 
 def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) -> ProposalView:
@@ -136,7 +136,7 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
     )
     record = cursor.fetchone()
     if record is None:
-        raise _error(404, "No proposal exists in this run.")
+        raise approval_error(404, "No proposal exists in this run.")
     snapshot, fingerprint, decision, decided_at, revoked_at, task_id, result, processing, can_decide = record
     try:
         draft = {key: snapshot[key] for key in RollbackProposal.model_fields}
@@ -144,7 +144,7 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
         if result is not None:
             delivery = DeliveryView.model_validate(result)
             if delivery.outcome in {"verified", "verification_failed"} and delivery.verification is None:
-                raise _error(503, "The stored verification is unavailable.")
+                raise approval_error(503, "The stored verification is unavailable.")
         elif task_id is not None:
             delivery = DeliveryView(outcome="processing" if processing else "queued")
         return ProposalView(
@@ -158,7 +158,7 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
             delivery=delivery,
         )
     except (KeyError, ValidationError):
-        raise _error(503, "The stored proposal is unavailable.") from None
+        raise approval_error(503, "The stored proposal is unavailable.") from None
 
 
 def create_approval_router(dsn: str) -> APIRouter:
@@ -178,16 +178,16 @@ def create_approval_router(dsn: str) -> APIRouter:
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
             if (body.version, body.fingerprint) != (view.proposal.version, view.fingerprint):
-                raise _error(409, "The proposal changed. Read it again before deciding.")
+                raise approval_error(409, "The proposal changed. Read it again before deciding.")
             try:
                 decided_at, revoked_at, created = record_rollback_decision(
                     cursor, session.scope, session.principal_id, view.proposal, body.decision,
                     session_expires_at=session.expires_at,
                 )
             except RollbackForbidden:
-                raise _error(403, "This session cannot decide approvals in this run.") from None
+                raise approval_error(403, "This session cannot decide approvals in this run.") from None
             except RollbackRejected:
-                raise _error(409, "The decision could not be recorded for this proposal.") from None
+                raise approval_error(409, "The decision could not be recorded for this proposal.") from None
 
             task_id = None
             if body.decision == "approved":
@@ -203,7 +203,7 @@ def create_approval_router(dsn: str) -> APIRouter:
                             cursor, session.scope, view.proposal.operation_id, delivery.model_dump(mode="json"),
                         )
                     except OperationConflict:
-                        raise _error(409, "The rollback operation ID is already in use.") from None
+                        raise approval_error(409, "The rollback operation ID is already in use.") from None
                     task_id = task.task_id
                 else:
                     existing = _proposal_view(cursor, session, action_id).decision

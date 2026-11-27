@@ -23,6 +23,7 @@ WORKER = "eops_worker"
 SIMULATOR = "eops_simulator"
 APPROVAL_API = "eops_approval_api"
 ROLLBACK_WORKER = "eops_rollback_worker"
+SESSION_ISSUER = "eops_session_issuer"
 POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
 
 
@@ -91,9 +92,11 @@ class TestDatabase:
             connection.execute("CREATE ROLE eops_simulator LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_approval_api LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_rollback_worker LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("CREATE ROLE eops_session_issuer LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("SET ROLE eops_migration")
             connection.execute((MIGRATIONS / "0003_approved_rollback.sql").read_text())
             connection.execute((MIGRATIONS / "0004_approval_run_sessions.sql").read_text())
+            connection.execute((MIGRATIONS / "0005_identity_run_memberships.sql").read_text())
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)
@@ -129,6 +132,10 @@ class TestDatabase:
                 GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO eops_rollback_worker;
                 GRANT UPDATE (release, revision, healthy)
                     ON enterpriseops_workflow.simulator_deployments TO eops_rollback_worker;
+                GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_session_issuer;
+                GRANT EXECUTE ON FUNCTION
+                    enterpriseops_workflow.issue_identity_review_session(text, text, uuid, bytea, timestamptz)
+                    TO eops_session_issuer;
             """)
 
     def dispatch_count(self, task_id):

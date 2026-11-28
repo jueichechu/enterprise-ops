@@ -145,7 +145,7 @@ class TestDatabase:
                 "SELECT count(*) FROM enterpriseops_workflow.dispatch_outbox WHERE task_id = %s", (task_id,),
             ).fetchone()[0]
 
-    def migrate_cloud_dispatch(self):
+    def migrate_cloud_dispatch(self, *, recovery=True):
         with self.connect(ADMIN) as connection:
             connection.execute("CREATE ROLE eops_dispatcher LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("SET ROLE eops_migration")
@@ -154,6 +154,19 @@ class TestDatabase:
                 """GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_dispatcher;
                    GRANT SELECT (tenant_id, environment, run_id, task_id, enqueued_at, submitted_at, completed_at),
                          UPDATE (cloud_task_name, submitted_at)
+                      ON enterpriseops_workflow.dispatch_outbox TO eops_dispatcher"""
+            )
+        if recovery:
+            self.migrate_cloud_recovery()
+
+    def migrate_cloud_recovery(self):
+        with self.connect(ADMIN) as connection:
+            connection.execute("SET ROLE eops_migration")
+            connection.execute((MIGRATIONS / "0007_cloud_task_recovery.sql").read_text())
+            connection.execute(
+                """GRANT SELECT (cloud_task_name, lease_expires_at, cloud_dispatch_generation,
+                                 cloud_checked_at, cloud_recovery_exhausted_at),
+                         UPDATE (cloud_dispatch_generation, cloud_checked_at, cloud_recovery_exhausted_at)
                       ON enterpriseops_workflow.dispatch_outbox TO eops_dispatcher"""
             )
 

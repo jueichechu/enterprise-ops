@@ -11,7 +11,7 @@ from threading import Barrier, Lock
 from time import time
 import unittest
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
@@ -20,10 +20,10 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege
 from requests import ConnectionError, Response, Session
 
-from enterpriseops_api.cloud_dispatch import CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending
+from enterpriseops_api.cloud_dispatch import CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending, reconcile_pending
 from enterpriseops_api.main import create_app
 from enterpriseops_api.seed import seed
-from enterpriseops_api.simulator import RollbackProposal, publish_rollback
+from enterpriseops_api.simulator import RollbackProposal, execute_queued_rollback, publish_rollback
 from enterpriseops_api.worker_http import GOOGLE_ISSUER, WorkerConfig, create_worker_app
 from enterpriseops_api.workflow_delivery import WORKER_PATH
 from enterpriseops_api.workflow_intake import RunScope, accept_task, claim_task, get_task_result
@@ -54,7 +54,9 @@ class FixtureQueue:
     def __init__(self):
         self.session = Mock(spec=Session)
         self.session.post.side_effect = self.create
+        self.session.get.side_effect = self.lookup
         self.tasks = {}
+        self.deleted = set()
         self.attempts = []
         self.drop_first_reply = False
 
@@ -62,13 +64,23 @@ class FixtureQueue:
         task = json["task"]
         name = task["name"]
         self.attempts.append(name)
-        if name in self.tasks:
+        if name in self.tasks or name in self.deleted:
             return queue_response(409, {"error": {"status": "ALREADY_EXISTS"}})
         self.tasks[name] = task
         if self.drop_first_reply:
             self.drop_first_reply = False
             raise ConnectionError()
         return queue_response(200, {"name": name})
+
+    def lookup(self, url, *, timeout, allow_redirects):
+        name = url.removeprefix("https://cloudtasks.googleapis.com/v2/")
+        if name in self.tasks:
+            return queue_response(200, {"name": name})
+        return queue_response(404, {"error": {"status": "NOT_FOUND"}})
+
+    def remove(self, name):
+        del self.tasks[name]
+        self.deleted.add(name)
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE, "Requires local PostgreSQL tools and a non-root Unix account")
@@ -253,7 +265,7 @@ class CloudDeliveryTest(unittest.TestCase):
         with self.database.connect(WORKER) as connection:
             self.assertEqual(get_task_result(connection, self.scope, task_id), saved)
 
-    def test_approved_rollback_completes_once_over_the_queue_worker_contract(self):
+    def test_replacement_recovers_an_approved_rollback_committed_before_acknowledgment(self):
         proposer, approver, executor, verifier = (uuid4() for _ in range(4))
         proposal = RollbackProposal(
             action_id=uuid4(), version=1, operation_id=uuid4(), service_id="checkout-api",
@@ -296,6 +308,26 @@ class CloudDeliveryTest(unittest.TestCase):
                 json={"version": proposal.version, "fingerprint": fingerprint, "decision": "approved"},
             )
             self.assertEqual(decided.status_code, 200)
+            task_id = UUID(decided.json()["task_id"])
+            self.assertEqual(self.dispatch(), 1)
+            original_name, = self.remote.tasks
+
+            # The original worker applied the change and stopped before recording its result.
+            with self.database.connect(ROLLBACK_WORKER) as connection:
+                lease = claim_task(connection, self.scope, task_id)
+                execute_queued_rollback(connection, self.scope, executor, lease)
+                self.assertIsNone(get_task_result(connection, self.scope, task_id))
+            self.remote.remove(original_name)
+            with self.database.connect(ADMIN) as connection:
+                connection.execute(
+                    """UPDATE enterpriseops_workflow.dispatch_outbox
+                          SET lease_expires_at = statement_timestamp() - interval '1 second',
+                              submitted_at = statement_timestamp() - interval '3 minutes'
+                        WHERE task_id = %s""",
+                    (task_id,),
+                )
+            with self.database.connect(DISPATCHER) as connection:
+                self.assertEqual(reconcile_pending(connection, self.scope, self.queue)["requeued"], 1)
             self.assertEqual(self.dispatch(), 1)
             queued, = self.remote.tasks.values()
             body = b64decode(queued["httpRequest"]["body"])

@@ -6,11 +6,9 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Path as PathParam, Response
 
 from .approval_api import create_approval_router
-from .deployments import check_store, read_deployment
+from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
 from .models import DeploymentEvidence
-
-DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / ".data" / "evidence.sqlite3"
 
 CustomerId = Annotated[str, PathParam(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
 IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=16)]

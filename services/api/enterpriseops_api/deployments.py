@@ -5,6 +5,9 @@ import sqlite3
 from .models import DeploymentEvidence
 
 
+DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / ".data" / "evidence.sqlite3"
+
+
 def check_store(database: Path) -> None:
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         connection.execute("SELECT payload FROM deployments LIMIT 1").fetchone()

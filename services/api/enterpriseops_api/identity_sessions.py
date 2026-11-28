@@ -81,9 +81,11 @@ class RemoteKeySet(jwt.PyJWKClient):
 
 
 class IdentityVerifier:
-    def __init__(self, config: IdentityConfig) -> None:
-        self.config = config
-        self.keys = RemoteKeySet(config.jwks_url)
+    def __init__(self, issuer: str, audience: str, jwks_url: str, *, authorized_party: str | None = None) -> None:
+        self.issuer = issuer
+        self.audience = audience
+        self.authorized_party = audience if authorized_party is None else authorized_party
+        self.keys = RemoteKeySet(jwks_url)
 
     def verify(self, token: str) -> VerifiedIdentity:
         if len(token) > 16_384:
@@ -97,12 +99,12 @@ class IdentityVerifier:
         if signing_key.algorithm_name != "RS256":
             raise InvalidTokenError("Unsupported identity signing key.")
         claims = jwt.decode(
-            token, signing_key, algorithms=["RS256"], issuer=self.config.issuer, audience=self.config.audience,
+            token, signing_key, algorithms=["RS256"], issuer=self.issuer, audience=self.audience,
             options={"require": ["iss", "sub", "aud", "iat", "exp"], "enforce_minimum_key_length": True},
         )
         audience = claims["aud"]
-        if audience not in (self.config.audience, [self.config.audience]) or (
-            claims.get("azp", self.config.audience) != self.config.audience
+        if audience not in (self.audience, [self.audience]) or (
+            claims.get("azp", self.authorized_party) != self.authorized_party
         ):
             raise InvalidTokenError("Unexpected identity token audience.")
         subject, issued, expires = claims["sub"], claims["iat"], claims["exp"]
@@ -116,7 +118,7 @@ class IdentityVerifier:
             expires_at = datetime.fromtimestamp(expires, timezone.utc)
         except (OverflowError, OSError, ValueError):
             raise InvalidTokenError("Invalid identity token expiration.") from None
-        return VerifiedIdentity(self.config.issuer, subject, expires_at)
+        return VerifiedIdentity(self.issuer, subject, expires_at)
 
 
 class IssuedReviewSession(BaseModel):
@@ -126,7 +128,7 @@ class IssuedReviewSession(BaseModel):
 
 def create_identity_session_router(config: IdentityConfig) -> APIRouter:
     router = APIRouter()
-    verifier = IdentityVerifier(config)
+    verifier = IdentityVerifier(config.issuer, config.audience, config.jwks_url)
 
     @router.post("/v1/approval-runs/{run_id}/sessions", status_code=201, operation_id="issueRunReviewSession")
     def issue_session(run_id: UUID, credentials: Credential, response: Response) -> IssuedReviewSession:

@@ -20,6 +20,7 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 RUNTIME = "eops_intake"
 ADMIN = "eops_test_admin"
 WORKER = "eops_worker"
+DISPATCHER = "eops_dispatcher"
 SIMULATOR = "eops_simulator"
 APPROVAL_API = "eops_approval_api"
 ROLLBACK_WORKER = "eops_rollback_worker"
@@ -143,6 +144,18 @@ class TestDatabase:
             return connection.execute(
                 "SELECT count(*) FROM enterpriseops_workflow.dispatch_outbox WHERE task_id = %s", (task_id,),
             ).fetchone()[0]
+
+    def migrate_cloud_dispatch(self):
+        with self.connect(ADMIN) as connection:
+            connection.execute("CREATE ROLE eops_dispatcher LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("SET ROLE eops_migration")
+            connection.execute((MIGRATIONS / "0006_cloud_task_submissions.sql").read_text())
+            connection.execute(
+                """GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_dispatcher;
+                   GRANT SELECT (tenant_id, environment, run_id, task_id, enqueued_at, submitted_at, completed_at),
+                         UPDATE (cloud_task_name, submitted_at)
+                      ON enterpriseops_workflow.dispatch_outbox TO eops_dispatcher"""
+            )
 
 
 @contextmanager

@@ -26,6 +26,8 @@ INVOKER_EMAIL = re.compile(r"[A-Za-z0-9_-]+@[A-Za-z0-9.-]+\.gserviceaccount\.com
 TASKS_API = "https://cloudtasks.googleapis.com/v2/"
 RECOVERY_DELAY = timedelta(minutes=2)
 MAX_REPLACEMENTS = 2
+MAX_SCHEDULED_SCOPES = 8
+MAX_SCHEDULED_LIMIT = 5
 
 
 class QueueUnavailable(RuntimeError):
@@ -206,24 +208,77 @@ def reconcile_pending(
     return summary
 
 
+def scheduled_scopes(raw: str) -> list[RunScope]:
+    try:
+        configured = json.loads(raw)
+        if not isinstance(configured, list) or not 1 <= len(configured) <= MAX_SCHEDULED_SCOPES:
+            raise ValueError
+        scopes = []
+        for entry in configured:
+            if (not isinstance(entry, dict) or entry.keys() != {"tenant_id", "environment", "run_id"}
+                    or not all(isinstance(value, str) for value in entry.values())):
+                raise ValueError
+            scopes.append(RunScope(entry["tenant_id"], entry["environment"], UUID(entry["run_id"])))
+        if len(set(scopes)) != len(scopes):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise ValueError(
+            f"Set ENTERPRISEOPS_RECONCILIATION_SCOPES to a JSON list of 1 to {MAX_SCHEDULED_SCOPES} "
+            "distinct tenant_id, environment, and run_id records."
+        ) from None
+    return scopes
+
+
+def run_scheduled_batch(
+    connection: psycopg.Connection, scopes: list[RunScope], queue: CloudTasksQueue, *, limit: int,
+) -> dict[str, int]:
+    """Use the deployment's authorized run scopes to recover and submit work."""
+    if not 1 <= limit <= MAX_SCHEDULED_LIMIT or not 1 <= len(scopes) <= MAX_SCHEDULED_SCOPES:
+        raise ValueError("The scheduled dispatch batch is outside its limits.")
+
+    summary = {"runs": len(scopes), "failed": 0, "checked": 0, "requeued": 0, "exhausted": 0, "submitted": 0}
+    for scope in scopes:
+        try:
+            recovery = reconcile_pending(connection, scope, queue, limit=limit)
+            for key, count in recovery.items():
+                summary[key] += count
+            summary["submitted"] += dispatch_pending(connection, scope, queue, limit=limit)
+        except (QueueUnavailable, psycopg.Error):
+            summary["failed"] += 1
+    return summary
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tenant", required=True)
-    parser.add_argument("--environment", required=True)
-    parser.add_argument("--run-id", type=UUID, required=True)
-    parser.add_argument("--limit", type=int, default=10)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--run-id", type=UUID)
+    mode.add_argument("--scheduled", action="store_true", help="Process the deployment's configured run scopes.")
+    parser.add_argument("--tenant")
+    parser.add_argument("--environment")
+    parser.add_argument("--limit", type=int, help="Tasks per run in each phase (10 normally, 2 when scheduled).")
     parser.add_argument("--reconcile", action="store_true", help="Check stale submissions before dispatching.")
     args = parser.parse_args()
+    limit = args.limit if args.limit is not None else (2 if args.scheduled else 10)
     try:
+        if args.scheduled:
+            if args.tenant is not None or args.environment is not None or args.reconcile:
+                parser.error("Use --scheduled without --tenant, --environment, or --reconcile.")
+            if not 1 <= limit <= MAX_SCHEDULED_LIMIT:
+                parser.error(f"Scheduled batches require a limit between 1 and {MAX_SCHEDULED_LIMIT}.")
+            scopes = scheduled_scopes(os.environ.get("ENTERPRISEOPS_RECONCILIATION_SCOPES", ""))
+        else:
+            if args.tenant is None or args.environment is None:
+                parser.error("Set --tenant and --environment when dispatching a single run.")
+            scope = RunScope(args.tenant, args.environment, args.run_id)
+            _check_limit(limit)
+
         dsn = os.environ["ENTERPRISEOPS_DISPATCHER_DSN"]
         config = CloudTasksConfig(
             os.environ["ENTERPRISEOPS_TASK_QUEUE"], os.environ["ENTERPRISEOPS_TASK_WORKER_URL"],
             os.environ["ENTERPRISEOPS_TASK_INVOKER_EMAIL"],
         )
-        scope = RunScope(args.tenant, args.environment, args.run_id)
         if not dsn.strip():
             parser.error("Set ENTERPRISEOPS_DISPATCHER_DSN to the dispatcher database connection string.")
-        _check_limit(args.limit)
     except KeyError as error:
         parser.error(f"Set {error.args[0]} before starting the dispatcher.")
     except ValueError as error:
@@ -233,13 +288,18 @@ def main() -> None:
         with AuthorizedSession(credentials, max_refresh_attempts=0, refresh_timeout=5) as session:
             with psycopg.connect(dsn, connect_timeout=5, options="-c statement_timeout=5000") as connection:
                 queue = CloudTasksQueue(config, session)
-                summary = reconcile_pending(connection, scope, queue, limit=args.limit) if args.reconcile else {}
-                summary["submitted"] = dispatch_pending(connection, scope, queue, limit=args.limit)
+                if args.scheduled:
+                    summary = run_scheduled_batch(connection, scopes, queue, limit=limit)
+                else:
+                    summary = reconcile_pending(connection, scope, queue, limit=limit) if args.reconcile else {}
+                    summary["submitted"] = dispatch_pending(connection, scope, queue, limit=limit)
     except QueueUnavailable as error:
         parser.exit(1, f"{error} Retry with the same queue and run.\n")
     except (GoogleAuthError, psycopg.Error):
-        parser.exit(1, "The dispatcher could not confirm the batch. Retry with the same queue and run.\n")
+        parser.exit(1, "The dispatcher could not confirm the batch. Retry with the same queue and run scope.\n")
     print(json.dumps(summary))
+    if summary.get("failed"):
+        parser.exit(1, "The scheduled batch could not complete all configured runs.\n")
 
 
 if __name__ == "__main__":

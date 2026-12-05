@@ -1,15 +1,21 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
+from io import StringIO
 import json
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from enterpriseops_api.cloud_dispatch import (
-    MAX_REPLACEMENTS, CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending, reconcile_pending,
+    MAX_REPLACEMENTS, MAX_SCHEDULED_SCOPES, CloudTasksConfig, CloudTasksQueue, QueueUnavailable,
+    dispatch_pending, main, reconcile_pending, scheduled_scopes,
 )
 from enterpriseops_api.seed import seed
 from enterpriseops_api.workflow_intake import RunScope, accept_task, claim_task, get_task_result
@@ -17,6 +23,30 @@ from enterpriseops_api.workflow_worker import process_delivery
 from test_cloud_delivery import FixtureQueue, INVOKER, QUEUE, WORKER_URL, queue_response
 from test_workflow_delivery import DEPLOYMENT_READ
 from test_workflow_intake import ADMIN, DISPATCHER, POSTGRES_AVAILABLE, WORKER, temporary_postgres
+
+
+class ScheduledScopesTest(unittest.TestCase):
+    def test_config_rejects_missing_malformed_duplicate_and_excess_scopes(self):
+        scope = {"tenant_id": "northstar-commerce", "environment": "demo", "run_id": str(uuid4())}
+        overflow = [scope | {"run_id": str(uuid4())} for _ in range(MAX_SCHEDULED_SCOPES + 1)]
+        for value in (None, {}, [], [scope, scope], [scope | {"unexpected": True}],
+                      [scope | {"run_id": "invalid"}], [scope | {"tenant_id": " "}], overflow):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "ENTERPRISEOPS_RECONCILIATION_SCOPES"):
+                scheduled_scopes(json.dumps(value))
+        with self.assertRaisesRegex(ValueError, "ENTERPRISEOPS_RECONCILIATION_SCOPES"):
+            scheduled_scopes("[")
+
+    def test_scheduled_cli_cannot_override_the_deployment_scope(self):
+        with (
+            patch.object(sys, "argv", ["cloud_dispatch", "--scheduled", "--tenant", "other"]),
+            patch("enterpriseops_api.cloud_dispatch.google.auth.default") as credentials,
+            redirect_stderr(StringIO()) as error,
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            main()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("Use --scheduled without", error.getvalue())
+        credentials.assert_not_called()
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE, "Requires local PostgreSQL tools and a non-root Unix account")
@@ -77,6 +107,73 @@ class CloudRecoveryTest(unittest.TestCase):
                     WHERE task_id = ANY(%s)""",
                 (list(task_ids),),
             )
+
+    @contextmanager
+    def scheduled_cli(self, *scopes):
+        with self.database.connect(DISPATCHER) as connection:
+            environment = {
+                "ENTERPRISEOPS_DISPATCHER_DSN": connection.info.dsn,
+                "ENTERPRISEOPS_TASK_QUEUE": QUEUE,
+                "ENTERPRISEOPS_TASK_WORKER_URL": WORKER_URL,
+                "ENTERPRISEOPS_TASK_INVOKER_EMAIL": INVOKER,
+                "ENTERPRISEOPS_RECONCILIATION_SCOPES": json.dumps([
+                    {"tenant_id": scope.tenant_id, "environment": scope.environment, "run_id": str(scope.run_id)}
+                    for scope in scopes
+                ]),
+            }
+        with (
+            patch.dict(os.environ, environment),
+            patch.object(sys, "argv", ["cloud_dispatch", "--scheduled", "--limit", "1"]),
+            patch("enterpriseops_api.cloud_dispatch.google.auth.default", return_value=(object(), None)),
+            patch("enterpriseops_api.cloud_dispatch.AuthorizedSession") as session,
+            redirect_stdout(StringIO()) as output,
+        ):
+            session.return_value.__enter__.return_value = self.remote.session
+            yield output
+
+    def test_scheduled_cli_recovers_configured_runs_and_respects_batch_limit(self):
+        missing = self.accept()
+        self.dispatch()
+        original = self.submission(missing)[0]
+        self.remote.remove(original)
+        self.age(missing)
+        other = RunScope("contoso-retail", "demo", uuid4())
+        pending = [self.accept(other), self.accept(other)]
+        unconfigured = [self.accept(replace(self.scope, run_id=uuid4())),
+                        self.accept(replace(self.scope, environment="other"))]
+
+        with self.scheduled_cli(self.scope, other) as output:
+            main()
+            main()
+        first, second = (json.loads(line) for line in output.getvalue().splitlines())
+        self.assertEqual(first, {"runs": 2, "failed": 0, "checked": 1, "requeued": 1, "exhausted": 0, "submitted": 2})
+        self.assertEqual(second, {"runs": 2, "failed": 0, "checked": 0, "requeued": 0, "exhausted": 0, "submitted": 1})
+        self.assertEqual(self.submission(missing)[1], 1)
+        self.assertNotEqual(self.submission(missing)[0], original)
+        self.assertTrue(all(self.submission(task)[0] in self.remote.tasks for task in pending))
+        self.assertTrue(all(self.submission(task)[0] is None for task in unconfigured))
+
+    def test_scheduled_failure_in_one_run_still_processes_other_work(self):
+        unavailable = self.accept()
+        self.dispatch()
+        self.age(unavailable)
+        previously_submitted = self.submission(unavailable)[0]
+        with self.database.connect(ADMIN) as connection:
+            unrelated_queue_name = previously_submitted.replace("/queues/", "/queues/unexpected-")
+            connection.execute(
+                "UPDATE enterpriseops_workflow.dispatch_outbox SET cloud_task_name = %s WHERE task_id = %s",
+                (unrelated_queue_name, unavailable),
+            )
+        other = RunScope("contoso-retail", "demo", uuid4())
+        deliverable = self.accept(other)
+        with self.scheduled_cli(self.scope, other) as output, redirect_stderr(StringIO()), self.assertRaises(SystemExit) as stopped:
+            main()
+        self.assertEqual(stopped.exception.code, 1)
+        summary = json.loads(output.getvalue())
+        self.assertEqual(summary, {"runs": 2, "failed": 1, "checked": 0, "requeued": 0, "exhausted": 0, "submitted": 1})
+        self.assertEqual(self.submission(unavailable), (unrelated_queue_name, 0, None, None))
+        self.assertIn(self.submission(deliverable)[0], self.remote.tasks)
+        self.remote.session.get.assert_not_called()
 
     def test_migration_retains_existing_queue_task_and_throttles_repeat_lookup(self):
         self.remote.tasks[self.old_name] = {"name": self.old_name}

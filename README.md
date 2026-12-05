@@ -2,7 +2,7 @@
 
 Evidence-based incident investigation and enterprise integration readiness, with explicit approval before customer-system changes.
 
-**Current state** · The web application covers incident investigation, the incident queue, approvals, and run history. The sample workspace uses synthetic deployment records and a browser simulator. Provisioned review runs support OpenID Connect sign-in, durable approvals, and simulator verification through a local worker. This flow has been verified with a test identity provider. The integration readiness workflow and cloud deployment are planned.
+**Current state** · The web application covers incident investigation, the incident queue, approvals, and run history. The sample workspace uses synthetic deployment records and a browser simulator. A registered Google sign-in client and a local worker verified the approval flow for provisioned review runs. A private Cloud Run worker also processed one authenticated Cloud Tasks delivery and reused the saved result on replay. The integration readiness workflow and persistent cloud deployment are planned.
 
 ## Product
 
@@ -43,6 +43,17 @@ ENTERPRISEOPS_API_URL=http://127.0.0.1:8001 npm --prefix apps/web run dev
 ```
 
 Open a release in the evidence ledger to see its synthetic service record. The other records in the workspace use sample data. If a configured deployment read fails, the screen reports the missing evidence and pauses rollback review. Stop both servers with Ctrl+C when finished.
+
+### Run delivery reconciliation
+
+The dispatcher can check stale queue tasks and submit pending work for provisioned runs in one scheduled invocation. Configure `ENTERPRISEOPS_DISPATCHER_DSN`, `ENTERPRISEOPS_TASK_QUEUE`, `ENTERPRISEOPS_TASK_WORKER_URL`, and `ENTERPRISEOPS_TASK_INVOKER_EMAIL` for the service identity. Set `ENTERPRISEOPS_RECONCILIATION_SCOPES` to a JSON list of objects with `tenant_id`, `environment`, and `run_id`.
+
+```bash
+cd services/api
+.venv/bin/python -m enterpriseops_api.cloud_dispatch --scheduled
+```
+
+Each invocation processes up to two task lookups and two submissions per configured run by default. It prints aggregate counts and exits with an error if a run fails. The command can serve as the entry point for a scheduled job.
 
 ## Verify the application
 

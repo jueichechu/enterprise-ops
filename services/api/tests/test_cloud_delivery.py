@@ -4,23 +4,28 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from secrets import token_urlsafe
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier, Lock
 from time import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+import httpx2
 import jwt
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege
 from requests import ConnectionError, Response, Session
 
 from enterpriseops_api.cloud_dispatch import CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending, reconcile_pending
+from enterpriseops_api.incident_deployments import IncidentDeploymentReader
 from enterpriseops_api.main import create_app
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, execute_queued_rollback, publish_rollback
@@ -28,10 +33,11 @@ from enterpriseops_api.worker_http import GOOGLE_ISSUER, WorkerConfig, create_wo
 from enterpriseops_api.workflow_delivery import WORKER_PATH
 from enterpriseops_api.workflow_intake import RunScope, accept_task, claim_task, get_task_result
 from enterpriseops_api.workflow_worker import process_delivery
+from test_github_deployments import DEPLOYMENT as GITHUB_DEPLOYMENT
 from test_identity_sessions import bearer, fixture_key_set
 from test_workflow_delivery import DEPLOYMENT_READ
 from test_workflow_intake import (
-    ADMIN, APPROVAL_API, DISPATCHER, POSTGRES_AVAILABLE, ROLLBACK_WORKER, SIMULATOR, WORKER, temporary_postgres,
+    ADMIN, APPROVAL_API, DISPATCHER, POSTGRES_AVAILABLE, ROLLBACK_WORKER, RUNTIME, SIMULATOR, WORKER, temporary_postgres,
 )
 
 
@@ -138,6 +144,63 @@ class CloudDeliveryTest(unittest.TestCase):
             "tenant_id": scope.tenant_id, "environment": scope.environment,
             "run_id": str(scope.run_id), "task_id": str(task_id),
         }
+
+    def test_github_incident_task_queues_retries_and_commits_the_configured_page(self):
+        bindings = json.dumps([{
+            "tenant_id": self.scope.tenant_id, "environment": self.scope.environment, "incident_id": "INC-1042",
+            "repository": "fixture-owner/demo", "github_environment": GITHUB_DEPLOYMENT["environment"],
+        }])
+        settings = {"ENTERPRISEOPS_GITHUB_DEPLOYMENT_SOURCES": bindings, "ENTERPRISEOPS_INTAKE_DSN": self.dsn(RUNTIME)}
+        command = [
+            sys.executable, "-m", "enterpriseops_api.incident_deployments", "--tenant", self.scope.tenant_id,
+            "--environment", self.scope.environment, "--run-id", str(self.scope.run_id), "--operation-id",
+            str(uuid4()), "--incident-id", "INC-1042", "--page", "2",
+        ]
+        queued = json.loads(subprocess.check_output(command, env=os.environ | settings, timeout=10))
+        self.assertEqual(queued, json.loads(subprocess.check_output(command, env=os.environ | settings, timeout=10)))
+        self.assertEqual(self.dispatch(), 1)
+        name, = self.remote.tasks
+        payload = json.loads(b64decode(self.remote.tasks[name]["httpRequest"]["body"]))
+        task_id = UUID(queued["task_id"])
+        self.assertEqual(payload, self.body(task_id))
+        with patch.dict(os.environ, settings | {"ENTERPRISEOPS_GITHUB_TOKEN": "fixture-github-token"}):
+            config = replace(self.worker_config, github_reader=IncidentDeploymentReader.from_environment())
+
+        requested = []
+
+        def github(request):
+            requested.append(request)
+            if len(requested) == 1:
+                return httpx2.Response(503)
+            return httpx2.Response(200, json=[GITHUB_DEPLOYMENT],
+                                   headers={"Link": '<https://example.invalid>; rel="next"'})
+
+        headers = bearer(self.token())
+        with (
+            TestClient(create_worker_app(config, jwks_url=self.jwks)) as worker,
+            patch("enterpriseops_api.incident_deployments.Client",
+                  side_effect=lambda **kwargs: httpx2.Client(transport=httpx2.MockTransport(github), **kwargs)),
+        ):
+            self.assertEqual(worker.post(WORKER_PATH, json=payload, headers=headers).status_code, 503)
+            with self.database.connect(WORKER) as connection:
+                self.assertIsNone(get_task_result(connection, self.scope, task_id))
+            with self.database.connect(ADMIN) as connection:
+                connection.execute(
+                    "UPDATE enterpriseops_workflow.dispatch_outbox SET lease_expires_at = now() WHERE task_id = %s",
+                    (task_id,),
+                )
+            self.assertEqual(worker.post(WORKER_PATH, json=payload, headers=headers).status_code, 204)
+            self.assertEqual(worker.post(WORKER_PATH, json=payload, headers=headers).status_code, 204)
+        self.assertEqual(len(requested), 2)
+        for request in requested:
+            self.assertEqual(str(request.url.copy_with(query=None)), "https://api.github.com/repos/fixture-owner/demo/deployments")
+            self.assertEqual(request.url.params["page"], "2")
+        with self.database.connect(WORKER) as connection:
+            stored = get_task_result(connection, self.scope, task_id)
+        self.assertEqual(stored.result["outcome"], "found")
+        self.assertEqual(stored.result["deployments"]["records"][0]["sha"], GITHUB_DEPLOYMENT["sha"])
+        self.assertEqual(stored.result["deployments"]["next_page"], 3)
+        self.assertNotIn("fixture-github-token", str(stored.result))
 
     def test_lost_create_reply_reuses_named_task_after_database_restart(self):
         self.remote.drop_first_reply = True

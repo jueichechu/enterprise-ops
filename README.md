@@ -64,6 +64,26 @@ cd services/api
 .venv/bin/python -m enterpriseops_api.gcs_runbooks BUCKET 'runbooks/checkout.md'
 ```
 
+### Queue GitHub deployment evidence for an incident
+
+Set `ENTERPRISEOPS_GITHUB_DEPLOYMENT_SOURCES` on the intake and worker processes to a JSON list with `tenant_id`, `environment`, `incident_id`, `repository`, and `github_environment` for each configured source. Use the provisioned run and the restricted `ENTERPRISEOPS_INTAKE_DSN` to queue one deployment page. Set the repository-scoped `ENTERPRISEOPS_GITHUB_TOKEN` with Deployments read access on the worker.
+
+```bash
+cd services/api
+.venv/bin/python -m enterpriseops_api.incident_deployments \
+  --tenant CUSTOMER --environment demo --run-id RUN_UUID \
+  --operation-id OPERATION_UUID --incident-id INC-1042
+```
+
+The command returns the durable task ID. Use the configured queue dispatcher, or run the worker directly with its `ENTERPRISEOPS_WORKFLOW_DSN` and the returned task ID.
+
+```bash
+.venv/bin/python -m enterpriseops_api.workflow_worker \
+  --tenant CUSTOMER --environment demo --run-id RUN_UUID --task-id TASK_UUID
+```
+
+Results include the repository, environment, deployment IDs, commit hashes, and any next page. A new operation ID requests a new read. Reusing the operation ID with the same request recovers the original task.
+
 ## Verify the application
 
 ```bash

@@ -13,7 +13,9 @@ import psycopg
 
 from .approval_api import Credential, approval_error
 from .deployments import DEFAULT_DATABASE
+from .github_deployments import GitHubReadError
 from .identity_sessions import IdentityUnavailable, IdentityVerifier
+from .incident_deployments import IncidentDeploymentReader
 from .workflow_delivery import DeliveryMessage, WORKER_PATH, worker_origin
 from .workflow_intake import LeaseLost
 from .workflow_worker import process_delivery
@@ -31,6 +33,7 @@ class WorkerConfig:
     evidence_database: Path = DEFAULT_DATABASE
     rollback_executor: UUID | None = None
     rollback_verifier: UUID | None = None
+    github_reader: IncidentDeploymentReader | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", worker_origin(self.url))
@@ -65,8 +68,9 @@ def create_worker_app(config: WorkerConfig, *, jwks_url: str = GOOGLE_KEYS) -> F
                 result = process_delivery(
                     connection, request.scope, request.task_id, config.evidence_database,
                     rollback_executor=config.rollback_executor, rollback_verifier=config.rollback_verifier,
+                    github_reader=config.github_reader,
                 )
-        except (psycopg.Error, sqlite3.Error, ValueError, LeaseLost):
+        except (psycopg.Error, sqlite3.Error, ValueError, GitHubReadError, LeaseLost):
             raise approval_error(503, "The worker could not complete this delivery.") from None
         if result is None:
             raise approval_error(409, "This delivery has no committed result yet.")
@@ -85,4 +89,5 @@ def from_environment() -> FastAPI:
         Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
         UUID(executor) if executor else None,
         UUID(verifier) if verifier else None,
+        github_reader=IncidentDeploymentReader.from_environment(),
     ))

@@ -17,7 +17,9 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 
 
 class GitHubReadError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class GitHubRateLimited(GitHubReadError):
@@ -130,12 +132,15 @@ def read_deployments(
             if response.status_code != 200:
                 if _rate_limited(response):
                     raise GitHubRateLimited(response.headers)
-                raise GitHubReadError(f"GitHub deployment read failed with HTTP {response.status_code}.")
+                raise GitHubReadError(
+                    f"GitHub deployment read failed with HTTP {response.status_code}.",
+                    retryable=response.status_code == 408 or response.status_code >= 500,
+                )
             body = _read_body(response)
             # GitHub may return a repository-ID URL. Build the next request from our own source.
             next_page = page + 1 if "next" in response.links else None
     except httpx2.RequestError:
-        raise GitHubReadError("Could not complete the GitHub deployment request.") from None
+        raise GitHubReadError("Could not complete the GitHub deployment request.", retryable=True) from None
 
     try:
         records = DEPLOYMENTS.validate_json(body)

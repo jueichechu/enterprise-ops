@@ -1,4 +1,6 @@
 import unittest
+from unittest.mock import patch
+from uuid import uuid4
 
 import httpx2
 
@@ -10,6 +12,8 @@ from enterpriseops_api.github_deployments import (
     GitHubSource,
     read_deployments,
 )
+from enterpriseops_api.incident_deployments import INCIDENT_READ, IncidentDeploymentRead, IncidentDeploymentReader
+from enterpriseops_api.workflow_intake import RunScope
 
 
 SOURCE = GitHubSource("fixture-owner/demo", "enterpriseops-synthetic")
@@ -28,6 +32,23 @@ DEPLOYMENT = {
 class GitHubDeploymentTest(unittest.TestCase):
     def client(self, handler):
         return self.enterContext(httpx2.Client(transport=httpx2.MockTransport(handler), follow_redirects=True))
+
+    def test_incident_reader_enforces_scope_and_records_rate_limit(self):
+        scope = RunScope("northstar", "demo", uuid4())
+        incident = "INC-1042"
+        reader = IncidentDeploymentReader({(scope.tenant_id, scope.environment, incident): SOURCE}, TOKEN)
+        task = IncidentDeploymentRead(schema_version=1, kind=INCIDENT_READ, incident_id=incident,
+                                      repository=SOURCE.repository, github_environment=SOURCE.environment, page=1)
+        client = httpx2.Client(transport=httpx2.MockTransport(lambda _: httpx2.Response(429, headers={"Retry-After": "45"})))
+        with patch("enterpriseops_api.incident_deployments.Client", return_value=client) as open_client:
+            for wrong_scope, wrong_task in (
+                (RunScope("contoso", scope.environment, scope.run_id), task),
+                (scope, task.model_copy(update={"repository": "other-owner/other"})),
+            ):
+                self.assertEqual(reader.read(wrong_scope, wrong_task), {"outcome": "source_unavailable", "source": "github"})
+            open_client.assert_not_called()
+            self.assertEqual(reader.read(scope, task), {"outcome": "rate_limited", "source": "github",
+                                                        "retry_after_seconds": 45, "reset_at_epoch": None})
 
     def test_read_and_next_page_keep_endpoint_and_scope(self):
         requests = []

@@ -55,6 +55,15 @@ cd services/api
 
 Each invocation processes up to two task lookups and two submissions per configured run by default. It prints aggregate counts and exits with an error if a run fails. The command can serve as the entry point for a scheduled job.
 
+### Read a configured Cloud Storage runbook
+
+With read-only application credentials for a provisioned bucket, the API package can read an exact UTF-8 text or Markdown object up to 256 KiB. The command reports the verified object version and content digest. Use the bucket and object assigned to the source connection.
+
+```bash
+cd services/api
+.venv/bin/python -m enterpriseops_api.gcs_runbooks BUCKET 'runbooks/checkout.md'
+```
+
 ## Verify the application
 
 ```bash

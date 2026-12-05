@@ -44,6 +44,21 @@ const proposalSchema = z.object({
 });
 
 export type ProposalView = z.infer<typeof proposalSchema>;
+const deploymentEvidenceSchema = z.object({
+  incident_id: z.string().regex(/^INC-[0-9]{1,12}$/),
+  repository: z.string().regex(/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/),
+  github_environment: z.string(),
+  page: z.number().int().positive(),
+  outcome: z.enum(["queued", "processing", "found", "not_found", "rate_limited", "source_unavailable", "invalid_request"]),
+  collected_at: z.iso.datetime({ offset: true }).nullable(),
+  records: z.array(z.object({
+    id: z.string().regex(/^[1-9][0-9]*$/),
+    sha: z.string().regex(/^[0-9a-f]{40}$/),
+    updated_at: z.iso.datetime({ offset: true }),
+  })).max(20),
+  next_page: z.number().int().positive().nullable(),
+});
+export type RunDeploymentEvidence = z.infer<typeof deploymentEvidenceSchema>;
 type DecisionInput = z.infer<typeof decisionInput>;
 type Failure = "session" | "forbidden" | "missing" | "stale" | "unavailable";
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Failure };
@@ -68,14 +83,13 @@ function approvalService() {
 }
 
 async function request<T>(
-  runId: string, actionId: string, token: string | undefined, schema: z.ZodType<T>, decision?: DecisionInput,
+  path: string | null, token: string | undefined, schema: z.ZodType<T>, decision?: DecisionInput,
 ): Promise<Result<T>> {
   const service = approvalService();
   if (!service) return { ok: false, reason: "unavailable" };
-  if (!approvalPath(runId, actionId)) return { ok: false, reason: "missing" };
+  if (!path) return { ok: false, reason: "missing" };
   if (!approvalToken.safeParse(token).success) return { ok: false, reason: "session" };
   try {
-    const path = `/v1/approval-runs/${runId}/proposals/${actionId}`;
     const mode = decision ? { method: "POST", body: JSON.stringify(decision) } : {};
     const response = await fetch(new URL(decision ? path + "/decision" : path, service), {
       ...mode,
@@ -94,12 +108,21 @@ async function request<T>(
   }
 }
 
+function proposalApiPath(runId: string, actionId: string) {
+  return approvalPath(runId, actionId) ? `/v1/approval-runs/${runId}/proposals/${actionId}` : null;
+}
+
 export function readRunApproval(runId: string, actionId: string, token?: string): Promise<Result<ProposalView>> {
-  return request(runId, actionId, token, proposalSchema);
+  return request(proposalApiPath(runId, actionId), token, proposalSchema);
+}
+
+export function readRunDeploymentEvidence(runId: string, token?: string): Promise<Result<RunDeploymentEvidence | null>> {
+  const path = uuid.safeParse(runId).success ? `/v1/approval-runs/${runId}/deployment-evidence` : null;
+  return request(path, token, deploymentEvidenceSchema.nullable());
 }
 
 export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
-  return request(runId, actionId, token, decisionSchema, decision);
+  return request(proposalApiPath(runId, actionId), token, decisionSchema, decision);
 }
 
 const issuedSession = z.object({ token: approvalToken, expires_at: z.iso.datetime({ offset: true }) });

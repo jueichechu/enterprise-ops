@@ -3,7 +3,9 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { StatusLabel, VersionChange } from "@/components/workflow-ui";
 import { reviewSignIn } from "@/lib/review-sign-in";
-import { approvalCookie, approvalPath, readRunApproval, type ProposalView } from "@/lib/run-approvals";
+import {
+  approvalCookie, approvalPath, readRunApproval, readRunDeploymentEvidence, type ProposalView, type RunDeploymentEvidence,
+} from "@/lib/run-approvals";
 import { connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
 
 const messages: Record<string, string> = {
@@ -48,7 +50,7 @@ export default async function RunApprovalPage({ params, searchParams }: {
   const notice = typeof query.notice === "string" && Object.hasOwn(messages, query.notice) ? messages[query.notice] : null;
   const jar = await cookies();
   const token = jar.get(approvalCookie)?.value;
-  const result = await readRunApproval(runId, actionId, token);
+  const [result, evidence] = await Promise.all([readRunApproval(runId, actionId, token), readRunDeploymentEvidence(runId, token)]);
   const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
 
   return (
@@ -87,9 +89,51 @@ export default async function RunApprovalPage({ params, searchParams }: {
           )}
         </section>
       ) : (
-        <ReviewPanel view={result.value} path={path} runId={runId} actionId={actionId} />
+        <>
+          <ReviewPanel view={result.value} path={path} runId={runId} actionId={actionId} />
+          {evidence.ok && evidence.value && <GitHubDeployments evidence={evidence.value} />}
+          {!evidence.ok && evidence.reason === "unavailable" && (
+            <p role="status" className="muted">GitHub deployment evidence is unavailable.</p>
+          )}
+        </>
       )}
     </div>
+  );
+}
+
+const deploymentMessages = {
+  queued: "Queued for collection.",
+  processing: "Collecting deployment evidence.",
+  not_found: "GitHub returned no deployments on this page.",
+  rate_limited: "GitHub rate limited the evidence request.",
+  source_unavailable: "The deployment source is unavailable.",
+  invalid_request: "The deployment evidence request could not be processed.",
+};
+
+function GitHubDeployments({ evidence }: { evidence: RunDeploymentEvidence }) {
+  const { incident_id, repository, github_environment, page, outcome, collected_at, records } = evidence;
+  return (
+    <section className="panel run-github-evidence" aria-labelledby="run-github-title">
+      <h2 id="run-github-title">GitHub deployments</h2>
+      <p className="muted">{incident_id} · {repository} · {github_environment} · Page {page}</p>
+      {(outcome === "found" || outcome === "not_found") && collected_at && (
+        <p className="muted">Collected <time dateTime={collected_at}>{deadlineFormat.format(new Date(collected_at))} UTC</time></p>
+      )}
+      {outcome === "found" ? (
+        <dl className="detail-list">
+          {records.map(record => (
+            <div key={record.id}>
+              <dt>Deployment {record.id}</dt>
+              <dd>
+                <a href={`https://github.com/${repository}/commit/${record.sha}`}><code>{record.sha}</code></a>
+                <br />
+                <time dateTime={record.updated_at}>{deadlineFormat.format(new Date(record.updated_at))} UTC</time>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p role="status">{deploymentMessages[outcome]}</p>}
+    </section>
   );
 }
 

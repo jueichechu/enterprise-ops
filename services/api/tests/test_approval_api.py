@@ -14,11 +14,13 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege, LockNotAvailable
 
+from enterpriseops_api.github_deployments import GitHubSource
+from enterpriseops_api.incident_deployments import INCIDENT_READ, IncidentDeploymentRead
 from enterpriseops_api.main import create_app
 from enterpriseops_api.simulator import (
     RollbackProposal, decide_rollback, execute_queued_rollback, publish_rollback, revoke_rollback,
 )
-from enterpriseops_api.workflow_intake import LeaseLost, RunScope, claim_task, get_task_result
+from enterpriseops_api.workflow_intake import LeaseLost, RunScope, accept_task, claim_task, complete_task, get_task_result
 from enterpriseops_api.workflow_worker import process_delivery
 from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, ROLLBACK_WORKER, SIMULATOR, temporary_postgres
 
@@ -119,6 +121,46 @@ class ApprovalApiTest(unittest.TestCase):
                 self.assertEqual(
                     self.client.post(self.path + "/decision", headers=headers, json=self.body).status_code, 401,
                 )
+
+    def test_deployment_evidence_respects_run_session_and_current_source(self):
+        source = GitHubSource("fixture-owner/demo", "synthetic")
+        binding = (self.scope.tenant_id, self.scope.environment, "INC-1042")
+        sources = {binding: source}
+        request = IncidentDeploymentRead(schema_version=1, kind=INCIDENT_READ, incident_id=binding[2],
+                                         repository=source.repository, github_environment=source.environment, page=1)
+        path = f"/v1/approval-runs/{self.scope.run_id}/deployment-evidence"
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=APPROVAL_API)
+        headers = self.credentials()
+        with TestClient(create_app(Path("unused.sqlite3"), approval_dsn=dsn, github_sources=sources)) as client:
+            self.assertIsNone(client.get(path, headers=headers).json())
+            with self.database.connect() as intake:
+                receipt = accept_task(intake, self.scope, uuid4(), request.model_dump(mode="json"))
+            self.assertEqual(client.get(path, headers=headers).json()["outcome"], "queued")
+            with self.database.connect(ROLLBACK_WORKER) as worker:
+                lease = claim_task(worker, self.scope, receipt.task_id)
+                self.assertEqual(client.get(path, headers=headers).json()["outcome"], "processing")
+                committed = complete_task(worker, self.scope, lease, {
+                    "outcome": "found", "source": "github", "incident_id": request.incident_id, "page": request.page,
+                    "deployments": {"repository": source.repository, "environment": source.environment, "next_page": 2,
+                                    "records": [{"id": 9007199254740993, "sha": "a" * 40,
+                                                 "created_at": "2026-12-05T00:00:00Z", "updated_at": "2026-12-05T00:00:00Z",
+                                                 "environment": source.environment, "payload": "unprojected source data"}]},
+                })
+            read = client.get(path, headers=headers)
+            self.assertEqual(read.status_code, 200, read.text)
+            self.assertEqual(read.headers["cache-control"], "no-store")
+            view = read.json()
+            self.assertEqual((view["outcome"], view["repository"], view["next_page"]), ("found", source.repository, 2))
+            self.assertEqual(datetime.fromisoformat(view["collected_at"]), committed.completed_at)
+            self.assertEqual(view["records"], [{"id": "9007199254740993", "sha": "a" * 40,
+                                                "updated_at": "2026-12-05T00:00:00Z"}])
+            foreign = self.credentials(scope=RunScope("contoso-retail", self.scope.environment, self.scope.run_id))
+            other_run = self.credentials(scope=replace(self.scope, run_id=uuid4()))
+            self.assertIsNone(client.get(path, headers=foreign).json())
+            for invalid in (other_run, self.credentials(revoked=True), {}):
+                self.assertEqual(client.get(path, headers=invalid).status_code, 401)
+            sources[binding] = GitHubSource("fixture-owner/replacement", source.environment)
+            self.assertIsNone(client.get(path, headers=headers).json())
 
     def test_other_tenant_and_view_only_principal_cannot_decide(self):
         other = self.credentials(scope=RunScope("contoso-retail", self.scope.environment, self.scope.run_id))

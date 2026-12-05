@@ -120,7 +120,7 @@ class TestDatabase:
                 GRANT INSERT ON enterpriseops_workflow.rollback_decisions TO eops_approval_api;
                 GRANT SELECT, INSERT ON enterpriseops_workflow.accepted_tasks TO eops_approval_api;
                 GRANT INSERT ON enterpriseops_workflow.dispatch_outbox TO eops_approval_api;
-                GRANT SELECT (tenant_id, environment, run_id, task_id, lease_expires_at, result)
+                GRANT SELECT (tenant_id, environment, run_id, task_id, lease_expires_at, completed_at, result)
                     ON enterpriseops_workflow.dispatch_outbox TO eops_approval_api;
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_rollback_worker;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_rollback_proposal(uuid),

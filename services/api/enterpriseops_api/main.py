@@ -8,7 +8,9 @@ from fastapi import FastAPI, HTTPException, Path as PathParam, Response
 from .approval_api import create_approval_router
 from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
+from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
 from .models import DeploymentEvidence
+from .run_deployment_evidence import create_run_deployment_router
 
 CustomerId = Annotated[str, PathParam(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
 IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=16)]
@@ -16,10 +18,12 @@ IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=1
 
 def create_app(
     database: Path, *, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
+    github_sources: DeploymentSources | None = None,
 ) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
     if approval_dsn:
         app.include_router(create_approval_router(approval_dsn))
+        app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
     if identity is not None:
         app.include_router(create_identity_session_router(identity))
 
@@ -53,4 +57,5 @@ app = create_app(
     Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
     approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
     identity=IdentityConfig.from_environment(),
+    github_sources=configured_sources(os.environ.get(SOURCE_SETTING)) if os.environ.get("ENTERPRISEOPS_APPROVALS_DSN") else None,
 )

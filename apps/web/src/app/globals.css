@@ -755,6 +755,12 @@ select {
   margin-top: 0;
 }
 
+.run-github-evidence {
+  max-width: 1000px;
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+}
+
 .run-approval-access {
   max-width: 32rem;
 }

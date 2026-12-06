@@ -22,6 +22,7 @@ const proposalSchema = z.object({
   environment: z.string(),
   fingerprint: decisionInput.shape.fingerprint,
   can_decide: z.boolean(),
+  deployment_incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
   proposal: z.object({
     action_id: uuid,
     version: decisionInput.shape.version,
@@ -83,17 +84,17 @@ function approvalService() {
 }
 
 async function request<T>(
-  path: string | null, token: string | undefined, schema: z.ZodType<T>, decision?: DecisionInput,
+  path: string | null, token: string | undefined, schema: z.ZodType<T>, body?: object,
 ): Promise<Result<T>> {
   const service = approvalService();
   if (!service) return { ok: false, reason: "unavailable" };
   if (!path) return { ok: false, reason: "missing" };
   if (!approvalToken.safeParse(token).success) return { ok: false, reason: "session" };
   try {
-    const mode = decision ? { method: "POST", body: JSON.stringify(decision) } : {};
-    const response = await fetch(new URL(decision ? path + "/decision" : path, service), {
+    const mode = body ? { method: "POST", body: JSON.stringify(body) } : {};
+    const response = await fetch(new URL(path, service), {
       ...mode,
-      headers: { Authorization: `Bearer ${token}`, ...(decision ? { "Content-Type": "application/json" } : {}) },
+      headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(7000),
@@ -122,7 +123,13 @@ export function readRunDeploymentEvidence(runId: string, token?: string): Promis
 }
 
 export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
-  return request(proposalApiPath(runId, actionId), token, decisionSchema, decision);
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/decision`, token, decisionSchema, decision);
+}
+
+export function requestRunDeploymentCollection(runId: string, actionId: string, token: string | undefined, operationId: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/deployment-evidence`, token, z.object({ task_id: uuid }), { operation_id: operationId });
 }
 
 const issuedSession = z.object({ token: approvalToken, expires_at: z.iso.datetime({ offset: true }) });

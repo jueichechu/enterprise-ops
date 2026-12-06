@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
@@ -6,7 +7,7 @@ import { reviewSignIn } from "@/lib/review-sign-in";
 import {
   approvalCookie, approvalPath, readRunApproval, readRunDeploymentEvidence, type ProposalView, type RunDeploymentEvidence,
 } from "@/lib/run-approvals";
-import { connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
+import { collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
 
 const messages: Record<string, string> = {
   session: "This session is invalid or expired. Enter a current review token.",
@@ -18,6 +19,9 @@ const messages: Record<string, string> = {
   review: "Confirm that you reviewed the change before approving.",
   signin: "Sign-in could not be verified. Try signing in again.",
   membership: "This account needs review access for this run.",
+  evidence_conflict: "A collection is already queued or the request changed. Refresh to see the current evidence.",
+  evidence_missing: "This proposal has no configured GitHub deployment source.",
+  evidence_unavailable: "The collection request could not be confirmed. Refresh to check its status.",
 };
 
 const deadlineFormat = new Intl.DateTimeFormat("en-US", {
@@ -91,9 +95,10 @@ export default async function RunApprovalPage({ params, searchParams }: {
       ) : (
         <>
           <ReviewPanel view={result.value} path={path} runId={runId} actionId={actionId} />
-          {evidence.ok && evidence.value && <GitHubDeployments evidence={evidence.value} />}
-          {!evidence.ok && evidence.reason === "unavailable" && (
-            <p role="status" className="muted">GitHub deployment evidence is unavailable.</p>
+          {((evidence.ok && evidence.value) || result.value.deployment_incident_id ||
+            (!evidence.ok && evidence.reason === "unavailable")) && (
+            <GitHubDeployments evidence={evidence.ok ? evidence.value : null} unavailable={!evidence.ok}
+              incidentId={result.value.deployment_incident_id} runId={runId} actionId={actionId} />
           )}
         </>
       )}
@@ -110,11 +115,32 @@ const deploymentMessages = {
   invalid_request: "The deployment evidence request could not be processed.",
 };
 
-function GitHubDeployments({ evidence }: { evidence: RunDeploymentEvidence }) {
-  const { incident_id, repository, github_environment, page, outcome, collected_at, records } = evidence;
+function GitHubDeployments({ evidence, unavailable, incidentId, runId, actionId }: {
+  evidence: RunDeploymentEvidence | null; unavailable: boolean; incidentId?: string | null; runId: string; actionId: string;
+}) {
+  const pending = evidence?.incident_id === incidentId && evidence?.page === 1 &&
+    (evidence.outcome === "queued" || evidence.outcome === "processing");
   return (
     <section className="panel run-github-evidence" aria-labelledby="run-github-title">
       <h2 id="run-github-title">GitHub deployments</h2>
+      {evidence ? <DeploymentPage evidence={evidence} /> : (
+        <p role="status" className="muted">
+          {unavailable ? "GitHub deployment evidence is unavailable." : "No GitHub deployments have been collected for this run."}
+        </p>
+      )}
+      {incidentId && (
+        <form action={collectRunDeployments.bind(null, runId, actionId, randomUUID())}>
+          <button className="button secondary" type="submit" disabled={pending}>Collect GitHub deployments</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+function DeploymentPage({ evidence }: { evidence: RunDeploymentEvidence }) {
+  const { incident_id, repository, github_environment, page, outcome, collected_at, records } = evidence;
+  return (
+    <>
       <p className="muted">{incident_id} · {repository} · {github_environment} · Page {page}</p>
       {(outcome === "found" || outcome === "not_found") && collected_at && (
         <p className="muted">Collected <time dateTime={collected_at}>{deadlineFormat.format(new Date(collected_at))} UTC</time></p>
@@ -125,7 +151,9 @@ function GitHubDeployments({ evidence }: { evidence: RunDeploymentEvidence }) {
             <div key={record.id}>
               <dt>Deployment {record.id}</dt>
               <dd>
-                <a href={`https://github.com/${repository}/commit/${record.sha}`}><code>{record.sha}</code></a>
+                <a href={`https://github.com/${repository}/commit/${record.sha}`} aria-label={`Commit ${record.sha}`}>
+                  <code>{record.sha.slice(0, 12)}</code>
+                </a>
                 <br />
                 <time dateTime={record.updated_at}>{deadlineFormat.format(new Date(record.updated_at))} UTC</time>
               </dd>
@@ -133,7 +161,7 @@ function GitHubDeployments({ evidence }: { evidence: RunDeploymentEvidence }) {
           ))}
         </dl>
       ) : <p role="status">{deploymentMessages[outcome]}</p>}
-    </section>
+    </>
   );
 }
 

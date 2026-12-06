@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -161,6 +162,41 @@ class ApprovalApiTest(unittest.TestCase):
                 self.assertEqual(client.get(path, headers=invalid).status_code, 401)
             sources[binding] = GitHubSource("fixture-owner/replacement", source.environment)
             self.assertIsNone(client.get(path, headers=headers).json())
+
+    def test_run_review_queues_only_one_collection_and_replays_the_receipt(self):
+        binding = (self.scope.tenant_id, self.scope.environment, "INC-1042")
+        sources = {binding: GitHubSource("fixture-owner/demo", "synthetic")}
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=APPROVAL_API)
+        headers = self.credentials(principal=uuid4())
+        path = self.path + "/deployment-evidence"
+        with TestClient(create_app(Path("unused.sqlite3"), approval_dsn=dsn, github_sources=sources)) as client:
+            def collect(operation_id):
+                return client.post(path, headers=headers, json={"operation_id": operation_id})
+
+            self.assertEqual(client.get(self.path, headers=headers).json()["deployment_incident_id"], "INC-1042")
+            operations = [str(uuid4()), str(uuid4())]
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(collect, operations))
+            self.assertEqual(sorted(result.status_code for result in results), [202, 409])
+            winner = next(index for index, result in enumerate(results) if result.status_code == 202)
+            first = results[winner].json()
+            self.assertEqual(collect(operations[winner]).json(), first)
+            task_id = UUID(first["task_id"])
+            self.assertEqual(self.database.dispatch_count(task_id), 1)
+            self.assertEqual(client.post(path, headers=self.credentials(revoked=True), json={"operation_id": str(uuid4())}).status_code, 401)
+            foreign = self.credentials(scope=replace(self.scope, tenant_id="contoso-retail"))
+            self.assertEqual(client.post(path, headers=foreign, json={"operation_id": str(uuid4())}).status_code, 404)
+            injected = {"operation_id": str(uuid4()), "repository": "foreign/repo"}
+            self.assertEqual(client.post(path, headers=headers, json=injected).status_code, 422)
+            with self.database.connect(ROLLBACK_WORKER) as worker:
+                lease = claim_task(worker, self.scope, task_id)
+                self.assertEqual(lease.request["repository"], "fixture-owner/demo")
+                self.assertEqual(lease.request["incident_id"], "INC-1042")
+                complete_task(worker, self.scope, lease, {"outcome": "source_unavailable", "source": "github"})
+            next_request = collect(operations[1 - winner])
+            self.assertEqual(next_request.status_code, 202, next_request.text)
+            self.assertNotEqual(next_request.json(), first)
+            self.assertEqual(collect(operations[winner]).json(), first)
 
     def test_other_tenant_and_view_only_principal_cannot_decide(self):
         other = self.credentials(scope=RunScope("contoso-retail", self.scope.environment, self.scope.run_id))

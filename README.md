@@ -84,7 +84,7 @@ The command returns the durable task ID. Use the configured queue dispatcher, or
 
 Results include the repository, environment, deployment IDs, commit hashes, and any next page. A new operation ID requests a new read. Reusing the operation ID with the same request recovers the original task.
 
-The signed-in run approval page shows the latest configured GitHub deployment page for its run. Enable the same source bindings on the approval API and give its review role select access to the `completed_at` column on `enterpriseops_workflow.dispatch_outbox` for the collection timestamp.
+The signed-in run approval page shows the latest configured GitHub deployment page for its run. **Collect GitHub deployments** queues a fresh first page when the proposal references a single configured deployment incident, such as `deployment-INC-1042`. Use **Refresh status** to see the result after the worker completes the read. Enable the same source bindings on the approval API and give its review role select access to the `completed_at` column on `enterpriseops_workflow.dispatch_outbox` for the collection timestamp.
 
 ## Verify the application
 

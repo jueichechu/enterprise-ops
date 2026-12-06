@@ -15,8 +15,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import psycopg
 from psycopg import Cursor
 from psycopg.rows import tuple_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
 from .simulator import (
     Decision, Fingerprint, RollbackDelivery, RollbackForbidden, RollbackProposal, RollbackRejected,
     Version, record_rollback_decision,
@@ -33,6 +35,16 @@ class ApprovalInput(BaseModel):
     version: Version
     fingerprint: Fingerprint
     decision: Decision
+
+
+class DeploymentCollectionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: UUID
+
+
+class DeploymentCollectionReceipt(BaseModel):
+    task_id: UUID
 
 
 class RecordedDecision(BaseModel):
@@ -63,6 +75,7 @@ class ProposalView(BaseModel):
     can_decide: bool
     decision: RecordedDecision | None
     delivery: DeliveryView | None
+    deployment_incident_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -161,15 +174,72 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
         raise approval_error(503, "The stored proposal is unavailable.") from None
 
 
-def create_approval_router(dsn: str) -> APIRouter:
+def _deployment_request(view: ProposalView, sources: DeploymentSources) -> IncidentDeploymentRead | None:
+    incidents = {match[1] for reference in view.proposal.evidence_refs
+                 if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
+    eligible = [(incident, sources[(view.tenant_id, view.environment, incident)]) for incident in incidents
+                if (view.tenant_id, view.environment, incident) in sources]
+    if len(eligible) != 1:
+        return None
+    incident, source = eligible[0]
+    return IncidentDeploymentRead(
+        schema_version=1, kind=INCIDENT_READ, incident_id=incident,
+        repository=source.repository, github_environment=source.environment, page=1,
+    )
+
+
+def create_approval_router(dsn: str, sources: DeploymentSources | None = None) -> APIRouter:
     router = APIRouter(prefix="/v1/approval-runs/{run_id}/proposals/{action_id}")
+    sources = sources or {}
 
     @router.get("", operation_id="readRollbackProposal")
     def read_proposal(run_id: UUID, action_id: UUID, credentials: Credential, response: Response) -> ProposalView:
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
+            collection = _deployment_request(view, sources)
+            view.deployment_incident_id = collection.incident_id if collection is not None else None
         response.headers["Cache-Control"] = "no-store"
         return view
+
+    @router.post("/deployment-evidence", operation_id="queueRunDeploymentEvidence", status_code=202)
+    def collect_evidence(
+        run_id: UUID, action_id: UUID, body: DeploymentCollectionInput, credentials: Credential, response: Response,
+    ) -> DeploymentCollectionReceipt:
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            scope = session.scope
+            # Serialize collection requests for this run and hold the proposal stable while selecting its source.
+            lock_key = json.dumps(["deployment_collection", scope.tenant_id, scope.environment, str(scope.run_id)])
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (lock_key,))
+            cursor.execute("SELECT * FROM enterpriseops_workflow.lock_rollback_proposal(%s)", (action_id,))
+            if cursor.fetchone() is None:
+                raise approval_error(404, "No proposal exists in this run.")
+            task = _deployment_request(_proposal_view(cursor, session, action_id), sources)
+            if task is None:
+                raise approval_error(404, "This proposal has no configured GitHub deployment source.")
+
+            command = task.model_dump(mode="json")
+            existing = cursor.execute(
+                """SELECT 1 FROM enterpriseops_workflow.accepted_tasks
+                    WHERE (tenant_id, environment, run_id, operation_id) = (%s, %s, %s, %s)""",
+                (*scope.key, body.operation_id),
+            ).fetchone()
+            if existing is None:
+                pending = cursor.execute(
+                    """SELECT 1 FROM enterpriseops_workflow.accepted_tasks AS task
+                       JOIN enterpriseops_workflow.dispatch_outbox AS delivery
+                         USING (tenant_id, environment, run_id, task_id)
+                       WHERE (task.tenant_id, task.environment, task.run_id) = (%s, %s, %s)
+                         AND task.request = %s AND delivery.completed_at IS NULL LIMIT 1""",
+                    (*scope.key, Jsonb(command)),
+                ).fetchone()
+                if pending is not None:
+                    raise approval_error(409, "Deployment evidence collection is already queued for this incident.")
+            try:
+                receipt = enqueue_task(cursor, scope, body.operation_id, command)
+            except OperationConflict:
+                raise approval_error(409, "The operation ID was already accepted with a different request.") from None
+        response.headers["Cache-Control"] = "no-store"
+        return DeploymentCollectionReceipt(task_id=receipt.task_id)
 
     @router.post("/decision", operation_id="recordRollbackDecision")
     def record_decision(

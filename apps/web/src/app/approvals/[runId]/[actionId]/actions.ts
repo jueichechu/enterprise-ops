@@ -3,7 +3,8 @@
 import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import {
-  approvalCookie, approvalCookieOptions, approvalPath, approvalToken, decisionInput, readRunApproval, submitRunDecision,
+  approvalCookie, approvalCookieOptions, approvalPath, approvalToken, decisionInput, readRunApproval,
+  requestRunDeploymentCollection, submitRunDecision,
 } from "@/lib/run-approvals";
 import { reviewFlowCookie, reviewFlowCookieOptions, reviewSignIn, startReviewSignIn } from "@/lib/review-sign-in";
 
@@ -56,5 +57,19 @@ export async function decideRunApproval(
 export async function disconnectRunApproval(runId: string, actionId: string) {
   const path = await actionPath(runId, actionId);
   (await cookies()).set(approvalCookie, "", { ...approvalCookieOptions(runId), maxAge: 0 });
+  redirect(path);
+}
+
+export async function collectRunDeployments(runId: string, actionId: string, operationId: string) {
+  const path = await actionPath(runId, actionId);
+  const jar = await cookies();
+  const result = await requestRunDeploymentCollection(runId, actionId, jar.get(approvalCookie)?.value, operationId);
+  if (!result.ok) {
+    if (result.reason === "session") jar.set(approvalCookie, "", { ...approvalCookieOptions(runId), maxAge: 0 });
+    const notice: Partial<Record<typeof result.reason, string>> = {
+      stale: "evidence_conflict", missing: "evidence_missing", unavailable: "evidence_unavailable",
+    };
+    redirect(path + "?notice=" + (notice[result.reason] ?? result.reason));
+  }
   redirect(path);
 }

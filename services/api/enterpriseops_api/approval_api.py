@@ -1,7 +1,7 @@
 """Expose proposal review for a session bound to one simulator run."""
 
 from contextlib import contextmanager
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -76,6 +76,7 @@ class ProposalView(BaseModel):
     decision: RecordedDecision | None
     delivery: DeliveryView | None
     deployment_incident_id: str | None = None
+    incident_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,10 +175,14 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
         raise approval_error(503, "The stored proposal is unavailable.") from None
 
 
+def deployment_incident_ids(evidence_refs: Iterable[str]) -> set[str]:
+    return {match[1] for reference in evidence_refs
+            if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
+
+
 def _deployment_request(view: ProposalView, sources: DeploymentSources) -> IncidentDeploymentRead | None:
-    incidents = {match[1] for reference in view.proposal.evidence_refs
-                 if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
-    eligible = [(incident, sources[(view.tenant_id, view.environment, incident)]) for incident in incidents
+    eligible = [(incident, sources[(view.tenant_id, view.environment, incident)])
+                for incident in deployment_incident_ids(view.proposal.evidence_refs)
                 if (view.tenant_id, view.environment, incident) in sources]
     if len(eligible) != 1:
         return None
@@ -196,6 +201,8 @@ def create_approval_router(dsn: str, sources: DeploymentSources | None = None) -
     def read_proposal(run_id: UUID, action_id: UUID, credentials: Credential, response: Response) -> ProposalView:
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
+            incidents = deployment_incident_ids(view.proposal.evidence_refs)
+            view.incident_id = next(iter(incidents)) if len(incidents) == 1 else None
             collection = _deployment_request(view, sources)
             view.deployment_incident_id = collection.incident_id if collection is not None else None
         response.headers["Cache-Control"] = "no-store"

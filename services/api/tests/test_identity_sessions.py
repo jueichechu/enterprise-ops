@@ -26,7 +26,6 @@ from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, SESSIO
 
 ISSUER = "https://issuer.example"
 AUDIENCE = "enterpriseops-review"
-SUBJECT = "reviewer-subject"
 
 
 @contextmanager
@@ -87,6 +86,7 @@ class IdentitySessionsTest(unittest.TestCase):
 
     def setUp(self):
         self.scope = RunScope("northstar-commerce", "demo", uuid4())
+        self.subject = f"reviewer-{self.scope.run_id}"
         self.reviewer = uuid4()
         proposer = uuid4()
         proposal = RollbackProposal(
@@ -100,7 +100,7 @@ class IdentitySessionsTest(unittest.TestCase):
                 """INSERT INTO enterpriseops_workflow.identity_run_memberships
                            (issuer, subject, tenant_id, environment, run_id, principal_id)
                    VALUES (%s, %s, %s, %s, %s, %s)""",
-                (ISSUER, SUBJECT, *self.scope.key, self.reviewer),
+                (ISSUER, self.subject, *self.scope.key, self.reviewer),
             )
             connection.execute(
                 """INSERT INTO enterpriseops_workflow.simulator_permissions
@@ -111,12 +111,13 @@ class IdentitySessionsTest(unittest.TestCase):
         with self.database.connect(SIMULATOR) as connection:
             self.fingerprint = publish_rollback(connection, self.scope, proposer, proposal)
         self.issue_path = f"/v1/approval-runs/{self.scope.run_id}/sessions"
+        self.action_id = proposal.action_id
         self.proposal_path = f"/v1/approval-runs/{self.scope.run_id}/proposals/{proposal.action_id}"
         self.now = int(datetime.now(timezone.utc).timestamp())
 
     def identity_token(self, *, key=None, kid="review-key", **overrides):
         claims = {
-            "iss": ISSUER, "aud": AUDIENCE, "sub": SUBJECT,
+            "iss": ISSUER, "aud": AUDIENCE, "sub": self.subject,
             "email": "reviewer@example.com", "iat": self.now - 1, "exp": self.now + 300,
         }
         claims.update(overrides)
@@ -212,10 +213,65 @@ class IdentitySessionsTest(unittest.TestCase):
         self.assertEqual(self.client.get(self.proposal_path, headers=review).status_code, 401)
         self.assertEqual(self.client.post(self.issue_path, headers=identity).status_code, 403)
 
+    def test_queue_projects_current_assignments_and_revokes_derived_review_sessions(self):
+        issue_path = "/v1/investigation-sessions"
+        list_path = "/v1/investigations"
+        open_path = f"{list_path}/{self.scope.run_id}/{self.action_id}/session"
+        identity = bearer(self.identity_token())
+        issued = self.client.post(issue_path, headers=identity)
+        self.assertEqual(issued.status_code, 201)
+        self.assertEqual(issued.headers["cache-control"], "no-store")
+        token = issued.json()["token"]
+        queue = bearer(token)
+        with self.database.connect(ADMIN) as connection:
+            stored = connection.execute(
+                "SELECT issuer, subject FROM enterpriseops_workflow.investigation_sessions WHERE token_digest = %s",
+                (sha256(token.encode()).digest(),),
+            ).fetchone()
+        self.assertEqual(stored, (ISSUER, self.subject))
+        self.assertEqual(self.client.get(list_path).status_code, 401)
+        self.assertEqual(self.client.get(self.proposal_path, headers=queue).status_code, 401)
+        assignments = self.client.get(list_path, headers=queue)
+        self.assertEqual(assignments.headers["cache-control"], "no-store")
+        self.assertEqual(assignments.json(), {"assignments": [{
+            "run_id": str(self.scope.run_id), "action_id": str(self.action_id), "tenant_id": self.scope.tenant_id,
+            "environment": self.scope.environment, "service_id": "checkout-api", "incident_id": "INC-1042",
+        }], "next_after": None})
+        self.assertEqual(self.client.get(list_path, headers=queue, params={
+            "after_run": self.scope.run_id, "after_action": self.action_id,
+        }).json()["assignments"], [])
+
+        other = self.client.post(issue_path, headers=bearer(self.identity_token(sub="other-reviewer"))).json()
+        self.assertEqual(self.client.get(list_path, headers=bearer(other["token"])).json()["assignments"], [])
+        self.assertEqual(self.client.post(open_path, headers=bearer(other["token"])).status_code, 404)
+        self.assertEqual(self.client.post(open_path.replace(str(self.action_id), str(uuid4())), headers=queue).status_code, 404)
+
+        opened = self.client.post(open_path, headers=queue)
+        self.assertEqual(opened.status_code, 201, opened.text)
+        review = bearer(opened.json()["token"])
+        self.assertEqual(self.client.get(self.proposal_path, headers=review).status_code, 200)
+        self.assertEqual(self.client.get(list_path, headers=review).status_code, 401)
+        with self.database.connect(ADMIN) as connection:
+            connection.execute("DELETE FROM enterpriseops_workflow.identity_run_memberships WHERE run_id = %s",
+                               (self.scope.run_id,))
+        self.assertEqual(self.client.get(list_path, headers=queue).json()["assignments"], [])
+        self.assertEqual(self.client.post(open_path, headers=queue).status_code, 404)
+        self.assertEqual(self.client.get(self.proposal_path, headers=review).status_code, 401)
+        with self.database.connect(ADMIN) as connection:
+            connection.execute(
+                "INSERT INTO enterpriseops_workflow.identity_run_memberships VALUES (%s, %s, %s, %s, %s, %s)",
+                (ISSUER, self.subject, *self.scope.key, self.reviewer),
+            )
+        review = bearer(self.client.post(open_path, headers=queue).json()["token"])
+        self.assertEqual(self.client.delete(issue_path + "/current", headers=queue).status_code, 204)
+        self.assertEqual(self.client.get(list_path, headers=queue).status_code, 401)
+        self.assertEqual(self.client.get(self.proposal_path, headers=review).status_code, 401)
+
     def test_database_roles_keep_membership_administration_and_issuance_separate(self):
         with self.database.connect(SESSION_ISSUER) as connection:
             for query in (
                 "SELECT * FROM enterpriseops_workflow.approval_run_sessions",
+                "SELECT * FROM enterpriseops_workflow.investigation_sessions",
                 "DELETE FROM enterpriseops_workflow.identity_run_memberships",
                 "TRUNCATE enterpriseops_workflow.approval_run_sessions",
             ):
@@ -224,7 +280,7 @@ class IdentitySessionsTest(unittest.TestCase):
         with self.database.connect(APPROVAL_API) as connection, self.assertRaises(InsufficientPrivilege):
             connection.execute(
                 "SELECT enterpriseops_workflow.issue_identity_review_session(%s, %s, %s, %s, %s)",
-                (ISSUER, SUBJECT, self.scope.run_id, bytes(32), datetime.now(timezone.utc) + timedelta(minutes=1)),
+                (ISSUER, self.subject, self.scope.run_id, bytes(32), datetime.now(timezone.utc) + timedelta(minutes=1)),
             )
 
     def test_signing_key_outage_fails_closed_and_route_is_opt_in(self):

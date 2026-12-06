@@ -120,7 +120,8 @@ function RunInvestigation({ view, evidence, unavailable, path, notice, runId, ac
   view: ProposalView; evidence: RunDeploymentEvidence | null; unavailable: boolean;
   path: string; notice: string | null; runId: string; actionId: string;
 }) {
-  const { proposal, delivery, deployment_incident_id: incidentId } = view;
+  const { proposal, delivery, deployment_incident_id: deploymentIncident } = view;
+  const incidentId = view.incident_id ?? deploymentIncident;
   const expired = Date.parse(proposal.expires_at) <= Date.now();
   return (
     <div className="investigation-layout run-investigation">
@@ -133,8 +134,8 @@ function RunInvestigation({ view, evidence, unavailable, path, notice, runId, ac
           <p className="muted">{view.tenant_id} · {proposal.service_id} · {view.environment}</p>
         </header>
         {notice && <p role="alert">{notice}</p>}
-        <GitHubDeployments evidence={evidence?.incident_id === incidentId ? evidence : null}
-          unavailable={unavailable} incidentId={incidentId}
+        <GitHubDeployments evidence={evidence?.incident_id === deploymentIncident ? evidence : null}
+          unavailable={unavailable} incidentId={deploymentIncident}
           runId={runId} actionId={actionId} refreshPath={`${path}/investigation`} />
       </div>
       <aside className="action-rail" aria-label="Proposed change and verification">

@@ -22,6 +22,7 @@ const proposalSchema = z.object({
   environment: z.string(),
   fingerprint: decisionInput.shape.fingerprint,
   can_decide: z.boolean(),
+  incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
   deployment_incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
   proposal: z.object({
     action_id: uuid,
@@ -84,16 +85,17 @@ function approvalService() {
 }
 
 async function request<T>(
-  path: string | null, token: string | undefined, schema: z.ZodType<T>, body?: object,
+  path: string | null, token: string | undefined, schema: z.ZodType<T>,
+  { method = "GET", body, identity = false }: { method?: "GET" | "POST" | "DELETE"; body?: object; identity?: boolean } = {},
 ): Promise<Result<T>> {
   const service = approvalService();
   if (!service) return { ok: false, reason: "unavailable" };
   if (!path) return { ok: false, reason: "missing" };
-  if (!approvalToken.safeParse(token).success) return { ok: false, reason: "session" };
+  if (!token || (!identity && !approvalToken.safeParse(token).success)) return { ok: false, reason: "session" };
   try {
-    const mode = body ? { method: "POST", body: JSON.stringify(body) } : {};
     const response = await fetch(new URL(path, service), {
-      ...mode,
+      method,
+      body: body ? JSON.stringify(body) : undefined,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
       cache: "no-store",
       redirect: "error",
@@ -103,7 +105,7 @@ async function request<T>(
       const reasons: Partial<Record<number, Failure>> = { 401: "session", 403: "forbidden", 404: "missing", 409: "stale" };
       return { ok: false, reason: reasons[response.status] ?? "unavailable" };
     }
-    return { ok: true, value: schema.parse(await response.json()) };
+    return { ok: true, value: schema.parse(response.status === 204 ? undefined : await response.json()) };
   } catch {
     return { ok: false, reason: "unavailable" };
   }
@@ -129,37 +131,59 @@ export function readInvestigationDeploymentEvidence(runId: string, actionId: str
 
 export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
   const path = proposalApiPath(runId, actionId);
-  return request(path && `${path}/decision`, token, decisionSchema, decision);
+  return request(path && `${path}/decision`, token, decisionSchema, { method: "POST", body: decision });
 }
 
 export function requestRunDeploymentCollection(runId: string, actionId: string, token: string | undefined, operationId: string) {
   const path = proposalApiPath(runId, actionId);
-  return request(path && `${path}/deployment-evidence`, token, z.object({ task_id: uuid }), { operation_id: operationId });
+  return request(path && `${path}/deployment-evidence`, token, z.object({ task_id: uuid }),
+    { method: "POST", body: { operation_id: operationId } });
 }
 
 const issuedSession = z.object({ token: approvalToken, expires_at: z.iso.datetime({ offset: true }) });
 
-export async function issueRunReviewSession(runId: string, idToken: string): Promise<Result<z.infer<typeof issuedSession>>> {
-  const service = approvalService();
-  if (!service || !uuid.safeParse(runId).success) return { ok: false, reason: "unavailable" };
-  try {
-    const response = await fetch(new URL(`/v1/approval-runs/${runId}/sessions`, service), {
-      method: "POST",
-      headers: { Authorization: `Bearer ${idToken}` },
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(7000),
-    });
-    if (response.status === 401) return { ok: false, reason: "session" };
-    if (response.status === 403) return { ok: false, reason: "forbidden" };
-    if (!response.ok) return { ok: false, reason: "unavailable" };
-    return { ok: true, value: issuedSession.parse(await response.json()) };
-  } catch {
-    return { ok: false, reason: "unavailable" };
-  }
+export function issueRunReviewSession(runId: string, idToken: string) {
+  const path = uuid.safeParse(runId).success ? `/v1/approval-runs/${runId}/sessions` : null;
+  return request(path, idToken, issuedSession, { method: "POST", identity: true });
+}
+
+const assignmentKey = z.object({ run_id: uuid, action_id: uuid });
+const assignmentsPage = z.object({
+  assignments: z.array(assignmentKey.extend({
+    tenant_id: z.string(), environment: z.string(), service_id: z.string(),
+    incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable(),
+  })).max(50),
+  next_after: assignmentKey.nullable(),
+});
+
+export function issueInvestigationSession(idToken: string) {
+  return request("/v1/investigation-sessions", idToken, issuedSession, { method: "POST", identity: true });
+}
+
+export function readAssignedInvestigations(token: string, afterRun?: string, afterAction?: string) {
+  const cursor = assignmentKey.safeParse({ run_id: afterRun, action_id: afterAction });
+  const query = cursor.success ? "?" + new URLSearchParams({
+    after_run: cursor.data.run_id, after_action: cursor.data.action_id,
+  }) : "";
+  return request("/v1/investigations" + query, token, assignmentsPage);
+}
+
+export function openInvestigationSession(runId: string, actionId: string, token?: string) {
+  const path = approvalPath(runId, actionId) ? `/v1/investigations/${runId}/${actionId}/session` : null;
+  return request(path, token, issuedSession, { method: "POST" });
+}
+
+export function endInvestigationSession(token: string) {
+  return request("/v1/investigation-sessions/current", token, z.undefined(), { method: "DELETE" });
+}
+
+export function sessionMaxAge(expiresAt: string) {
+  return Math.min(900, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000));
 }
 
 export const approvalCookie = "enterpriseops-approval-session";
+export const investigationCookie = "__Host-enterpriseops-investigations";
+export const investigationCookieOptions = { path: "/", httpOnly: true, sameSite: "strict", secure: true } as const;
 
 export function approvalCookieOptions(runId: string) {
   return { path: `/approvals/${runId}`, httpOnly: true, sameSite: "strict", secure: true } as const;

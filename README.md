@@ -86,6 +86,12 @@ Results include the repository, environment, deployment IDs, commit hashes, and 
 
 From a signed-in run approval, select **Open investigation** to see GitHub evidence for the incident referenced by the rollback proposal. **Collect GitHub deployments** queues a fresh first page when the proposal references a single configured deployment incident, such as `deployment-INC-1042`. Use **Refresh evidence** after the worker completes the read, then select **Review rollback** to return to the approval. Enable the same source bindings on the approval API and give its review role select access to the `completed_at` column on `enterpriseops_workflow.dispatch_outbox` for the collection timestamp.
 
+### Open assigned investigations from the incident queue
+
+In an identity-enabled dashboard, open **Incidents** and select **Sign in to view assignments**. An assignment opens its investigation in a run-scoped session. Ending the assignment session closes the run sessions opened through it.
+
+For an existing OpenID Connect review deployment, apply [migration 0008](services/api/migrations/0008_investigation_sessions.sql) as the same migration owner used for the review tables. Grant the login configured in `ENTERPRISEOPS_SESSION_ISSUER_DSN` execute access to the four functions listed at the end of the migration. Use the existing `/auth/review/callback` registration. The queue uses the same PostgreSQL run memberships as direct review links.
+
 ## Verify the application
 
 ```bash

@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { IconChevronRight, IconSearch } from "@tabler/icons-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useWorkspace } from "./workspace";
 import { Activity, formatDate, StatusLabel, statusLabels } from "./workflow-ui";
 
-export function IncidentQueue() {
+export function IncidentQueue({ children }: { children?: ReactNode }) {
   const { scenario } = useWorkspace();
   const { incident, run, customer } = scenario.fixture.investigation;
   const investigationDate = run.events[0]?.occurredAt;
@@ -19,6 +19,8 @@ export function IncidentQueue() {
     <div className="standard-page">
       <h1 className="page-title">Incidents</h1>
       <p className="page-subtitle">Investigate service issues and follow each decision through to verification.</p>
+      {children}
+      {children && <h2>Sample incident</h2>}
       <div className="toolbar">
         <label className="search-input">
           <IconSearch size={20} aria-hidden="true" />

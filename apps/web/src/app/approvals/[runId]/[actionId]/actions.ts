@@ -20,7 +20,7 @@ export async function signInToRunApproval(runId: string, actionId: string) {
   const path = await actionPath(runId, actionId);
   const signIn = reviewSignIn();
   if (!signIn || (await headers()).get("origin") !== signIn.origin) redirect(path + "?notice=request");
-  const { flow, destination } = await startReviewSignIn(signIn, runId, actionId);
+  const { flow, destination } = await startReviewSignIn(signIn, { runId, actionId });
   (await cookies()).set(reviewFlowCookie, JSON.stringify(flow), reviewFlowCookieOptions);
   redirect(destination.href);
 }

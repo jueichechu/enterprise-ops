@@ -761,6 +761,26 @@ select {
   overflow-wrap: anywhere;
 }
 
+.assigned-investigations {
+  margin: 0 0 28px;
+  overflow-wrap: anywhere;
+}
+
+.assignment-list {
+  padding: 0;
+  list-style: none;
+}
+
+.assignment-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
 .run-approval-access {
   max-width: 32rem;
 }

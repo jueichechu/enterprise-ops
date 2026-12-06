@@ -98,6 +98,7 @@ class TestDatabase:
             connection.execute((MIGRATIONS / "0003_approved_rollback.sql").read_text())
             connection.execute((MIGRATIONS / "0004_approval_run_sessions.sql").read_text())
             connection.execute((MIGRATIONS / "0005_identity_run_memberships.sql").read_text())
+            connection.execute((MIGRATIONS / "0008_investigation_sessions.sql").read_text())
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)
@@ -135,7 +136,11 @@ class TestDatabase:
                     ON enterpriseops_workflow.simulator_deployments TO eops_rollback_worker;
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_session_issuer;
                 GRANT EXECUTE ON FUNCTION
-                    enterpriseops_workflow.issue_identity_review_session(text, text, uuid, bytea, timestamptz)
+                    enterpriseops_workflow.issue_identity_review_session(text, text, uuid, bytea, timestamptz),
+                    enterpriseops_workflow.issue_investigation_session(text, text, bytea, timestamptz),
+                    enterpriseops_workflow.list_assigned_investigations(bytea, uuid, uuid),
+                    enterpriseops_workflow.open_assigned_investigation(bytea, uuid, uuid, bytea),
+                    enterpriseops_workflow.end_investigation_session(bytea)
                     TO eops_session_issuer;
             """)
 

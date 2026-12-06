@@ -60,8 +60,9 @@ export async function disconnectRunApproval(runId: string, actionId: string) {
   redirect(path);
 }
 
-export async function collectRunDeployments(runId: string, actionId: string, operationId: string) {
-  const path = await actionPath(runId, actionId);
+export async function collectRunDeployments(runId: string, actionId: string, operationId: string, investigation = false) {
+  const approval = await actionPath(runId, actionId);
+  const path = investigation ? `${approval}/investigation` : approval;
   const jar = await cookies();
   const result = await requestRunDeploymentCollection(runId, actionId, jar.get(approvalCookie)?.value, operationId);
   if (!result.ok) {

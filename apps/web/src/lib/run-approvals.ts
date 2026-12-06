@@ -122,6 +122,11 @@ export function readRunDeploymentEvidence(runId: string, token?: string): Promis
   return request(path, token, deploymentEvidenceSchema.nullable());
 }
 
+export function readInvestigationDeploymentEvidence(runId: string, actionId: string, token?: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/deployment-evidence`, token, deploymentEvidenceSchema.nullable());
+}
+
 export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
   const path = proposalApiPath(runId, actionId);
   return request(path && `${path}/decision`, token, decisionSchema, decision);

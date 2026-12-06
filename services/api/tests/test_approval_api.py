@@ -155,13 +155,23 @@ class ApprovalApiTest(unittest.TestCase):
             self.assertEqual(datetime.fromisoformat(view["collected_at"]), committed.completed_at)
             self.assertEqual(view["records"], [{"id": "9007199254740993", "sha": "a" * 40,
                                                 "updated_at": "2026-12-05T00:00:00Z"}])
+            other_incident = "INC-2031"
+            sources[(*binding[:2], other_incident)] = source
+            with self.database.connect() as intake:
+                accept_task(intake, self.scope, uuid4(), request.model_copy(
+                    update={"incident_id": other_incident},
+                ).model_dump(mode="json"))
+            self.assertEqual(client.get(path, headers=headers).json()["incident_id"], other_incident)
+            investigation_path = self.path + "/deployment-evidence"
+            self.assertEqual(client.get(investigation_path, headers=headers).json(), view)
             foreign = self.credentials(scope=RunScope("contoso-retail", self.scope.environment, self.scope.run_id))
             other_run = self.credentials(scope=replace(self.scope, run_id=uuid4()))
             self.assertIsNone(client.get(path, headers=foreign).json())
+            self.assertEqual(client.get(investigation_path, headers=foreign).status_code, 404)
             for invalid in (other_run, self.credentials(revoked=True), {}):
                 self.assertEqual(client.get(path, headers=invalid).status_code, 401)
             sources[binding] = GitHubSource("fixture-owner/replacement", source.environment)
-            self.assertIsNone(client.get(path, headers=headers).json())
+            self.assertIsNone(client.get(investigation_path, headers=headers).json())
 
     def test_run_review_queues_only_one_collection_and_replays_the_receipt(self):
         binding = (self.scope.tenant_id, self.scope.environment, "INC-1042")

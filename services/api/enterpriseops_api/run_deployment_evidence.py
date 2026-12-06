@@ -9,7 +9,7 @@ from psycopg import Cursor
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, Field, PositiveInt
 
-from .approval_api import Credential, _session, approval_error
+from .approval_api import Credential, _deployment_request, _proposal_view, _session, approval_error
 from .github_deployments import DeploymentPage
 from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
 from .workflow_intake import RunScope
@@ -32,11 +32,14 @@ class RunDeploymentEvidence(BaseModel):
     next_page: PositiveInt | None = None
 
 
-def _latest_page(cursor: Cursor, scope: RunScope, sources: DeploymentSources) -> RunDeploymentEvidence | None:
+def _latest_page(
+    cursor: Cursor, scope: RunScope, sources: DeploymentSources, *, incident_id: str | None = None,
+) -> RunDeploymentEvidence | None:
     authorized = [
         {"incident_id": incident, "repository": source.repository, "environment": source.environment}
         for (tenant, environment, incident), source in sources.items()
         if (tenant, environment) == (scope.tenant_id, scope.environment)
+        and incident_id in (None, incident)
     ]
     if not authorized:
         return None
@@ -93,6 +96,18 @@ def create_run_deployment_router(dsn: str, sources: DeploymentSources) -> APIRou
     def read_evidence(run_id: UUID, credentials: Credential, response: Response) -> RunDeploymentEvidence | None:
         with _session(dsn, run_id, credentials) as (cursor, session):
             evidence = _latest_page(cursor, session.scope, sources)
+        response.headers["Cache-Control"] = "no-store"
+        return evidence
+
+    @router.get("/v1/approval-runs/{run_id}/proposals/{action_id}/deployment-evidence",
+                operation_id="readInvestigationDeploymentEvidence")
+    def read_investigation_evidence(
+        run_id: UUID, action_id: UUID, credentials: Credential, response: Response,
+    ) -> RunDeploymentEvidence | None:
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            proposal = _proposal_view(cursor, session, action_id)
+            request = _deployment_request(proposal, sources)
+            evidence = _latest_page(cursor, session.scope, sources, incident_id=request.incident_id) if request else None
         response.headers["Cache-Control"] = "no-store"
         return evidence
 

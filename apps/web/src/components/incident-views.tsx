@@ -62,14 +62,16 @@ export function IncidentQueue({ children }: { children?: ReactNode }) {
   );
 }
 
-export function RunHistory() {
+export function RunHistory({ children }: { children?: ReactNode }) {
   const { scenario } = useWorkspace();
   const { incident, run, customer } = scenario.fixture.investigation;
 
   return (
     <div className="standard-page">
       <h1 className="page-title">Agent Runs</h1>
-      <p className="page-subtitle">Follow the example investigation from evidence through approval and verification.</p>
+      <p className="page-subtitle">Follow investigations from evidence through approval and verification.</p>
+      {children}
+      {children && <h2>Sample run</h2>}
       <section className="panel run-summary">
         <div className="run-summary-heading">
           <div>

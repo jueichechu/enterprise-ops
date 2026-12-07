@@ -16,10 +16,13 @@ export const reviewFlowCookieOptions = {
 } as const;
 
 const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const assignmentPage = z.enum(["/incidents", "/runs"]);
+export type AssignmentPage = z.infer<typeof assignmentPage>;
+
 const flowDetails = z.object({ state: secret, nonce: secret, verifier: secret, expiresAt: z.number().int() });
 const flowSchema = z.union([
   flowDetails.extend({ runId: z.uuid(), actionId: z.uuid() }),
-  flowDetails.extend({ queue: z.literal(true) }),
+  flowDetails.extend({ queue: z.literal(true), returnTo: assignmentPage.optional() }),
 ]);
 type ReviewFlow = z.infer<typeof flowSchema>;
 
@@ -60,7 +63,9 @@ export function reviewSignIn() {
 
 type ReviewSignIn = NonNullable<ReturnType<typeof reviewSignIn>>;
 
-export async function startReviewSignIn(signIn: ReviewSignIn, target: { runId: string; actionId: string } | { queue: true }) {
+export async function startReviewSignIn(
+  signIn: ReviewSignIn, target: { runId: string; actionId: string } | { queue: true; returnTo: AssignmentPage },
+) {
   const flow: ReviewFlow = {
     ...target, state: randomState(), nonce: randomNonce(), verifier: randomPKCECodeVerifier(),
     expiresAt: Date.now() + flowLifetime * 1000,

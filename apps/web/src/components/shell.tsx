@@ -65,7 +65,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const reviewingRun = pathname.startsWith("/approvals/");
   const investigatingRun = reviewingRun && pathname.endsWith("/investigation");
-  const activePath = investigatingRun || pathname === "/" ? "/incidents" : reviewingRun ? "/approvals" : pathname;
+  const viewingActivity = reviewingRun && pathname.endsWith("/activity");
+  const activePath = viewingActivity ? "/runs" : investigatingRun || pathname === "/" ? "/incidents" :
+    reviewingRun ? "/approvals" : pathname;
   const drawer = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -129,7 +131,8 @@ export function Shell({ children }: { children: ReactNode }) {
             </select>
           </label>}
           <span className="prototype-label">
-            {investigatingRun ? "Run investigation" : reviewingRun ? "Run review" : "Sample workspace"} · Synthetic data
+            {viewingActivity ? "Run activity" : investigatingRun ? "Run investigation" :
+              reviewingRun ? "Run review" : "Sample workspace"} · Synthetic data
           </span>
         </header>
         <main id="main-content" ref={content} tabIndex={-1}>{children}</main>

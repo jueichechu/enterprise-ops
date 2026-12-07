@@ -50,7 +50,9 @@ export type RunReviewProps = {
   searchParams: Promise<{ notice?: string | string[] }>;
 };
 
-export async function RunReview({ params, searchParams, investigation = false }: RunReviewProps & { investigation?: boolean }) {
+export async function RunReview({ params, searchParams, mode = "approval" }: RunReviewProps & {
+  mode?: "approval" | "investigation" | "activity";
+}) {
   const { runId, actionId } = await params;
   const path = approvalPath(runId, actionId);
   if (!path) notFound();
@@ -58,17 +60,32 @@ export async function RunReview({ params, searchParams, investigation = false }:
   const notice = typeof query.notice === "string" && Object.hasOwn(messages, query.notice) ? messages[query.notice] : null;
   const jar = await cookies();
   const token = jar.get(approvalCookie)?.value;
+  const investigation = mode === "investigation";
   const [result, evidence, activity] = await Promise.all([
     readRunApproval(runId, actionId, token),
-    investigation ? readInvestigationDeploymentEvidence(runId, actionId, token) : readRunDeploymentEvidence(runId, token),
-    investigation ? readInvestigationActivity(runId, actionId, token) : null,
+    mode === "activity" ? null :
+      investigation ? readInvestigationDeploymentEvidence(runId, actionId, token) : readRunDeploymentEvidence(runId, token),
+    mode === "approval" ? null : readInvestigationActivity(runId, actionId, token),
   ]);
-  const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
-  if (investigation && result.ok) {
-    return <RunInvestigation view={result.value} evidence={evidence.ok ? evidence.value : null}
-      activity={activity?.ok && activity.value.proposal_version === result.value.proposal.version ? activity.value : null}
-      unavailable={!evidence.ok} path={path} notice={notice} runId={runId} actionId={actionId} />;
+  const timeline = result.ok && activity?.ok && activity.value.proposal_version === result.value.proposal.version
+    ? activity.value : null;
+  if (mode === "activity") {
+    return result.ok ? <RunActivity view={result.value} activity={timeline} runId={runId} path={path} /> : (
+      <div className="standard-page run-approval">
+        <Link href="/runs">Agent Runs</Link>
+        <h1 className="page-title">Run activity</h1>
+        <section className="panel run-approval-access">
+          <p role="status">{result.reason === "session" ? "Open the run from Agent Runs to start a new session." : messages[result.reason]}</p>
+          <Link href="/runs" className="button secondary">View assigned runs</Link>
+        </section>
+      </div>
+    );
   }
+  if (investigation && result.ok) {
+    return <RunInvestigation view={result.value} evidence={evidence?.ok ? evidence.value : null}
+      activity={timeline} unavailable={!evidence?.ok} path={path} notice={notice} runId={runId} actionId={actionId} />;
+  }
+  const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
 
   return (
     <div className="standard-page run-approval">
@@ -108,13 +125,47 @@ export async function RunReview({ params, searchParams, investigation = false }:
       ) : (
         <>
           <ReviewPanel view={result.value} path={path} runId={runId} actionId={actionId} />
-          {((evidence.ok && evidence.value) || result.value.deployment_incident_id ||
-            (!evidence.ok && evidence.reason === "unavailable")) && (
-            <GitHubDeployments evidence={evidence.ok ? evidence.value : null} unavailable={!evidence.ok}
+          {((evidence?.ok && evidence.value) || result.value.deployment_incident_id ||
+            (evidence?.ok === false && evidence.reason === "unavailable")) && (
+            <GitHubDeployments evidence={evidence?.ok ? evidence.value : null} unavailable={!evidence?.ok}
               incidentId={result.value.deployment_incident_id} runId={runId} actionId={actionId} />
           )}
         </>
       )}
+    </div>
+  );
+}
+
+function RunActivity({ view, activity, runId, path }: {
+  view: ProposalView; activity: InvestigationActivity | null; runId: string; path: string;
+}) {
+  const { proposal, delivery } = view;
+  const incident = view.incident_id ?? view.deployment_incident_id;
+  return (
+    <div className="standard-page">
+      <nav className="breadcrumb" aria-label="Run navigation">
+        <Link href="/runs">Agent Runs</Link><span aria-hidden="true">/</span><span>Run activity</span>
+      </nav>
+      <h1 className="page-title">{incident ? `Run activity for ${incident}` : "Run activity"}</h1>
+      <p className="page-subtitle">{view.tenant_id} · {proposal.service_id} · {view.environment}</p>
+      <section className="panel run-summary run-approval-panel" aria-label="Run outcome">
+        <div className="run-summary-heading">
+          <div>
+            <h2>Roll back {proposal.service_id}</h2>
+            <p className="record-id">Run {runId}</p>
+          </div>
+          <RunStatus view={view} expired={Date.parse(proposal.expires_at) <= Date.now()} />
+        </div>
+        <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
+        {delivery?.verification && <VerificationDetails verification={delivery.verification} />}
+        <div className="inline-actions">
+          <Link href={`${path}/investigation`} className="button primary">Open investigation</Link>
+          <a href={`${path}/activity`} className="button secondary">Refresh activity</a>
+        </div>
+      </section>
+      <div className="run-summary">
+        <InvestigationTimeline activity={activity} />
+      </div>
     </div>
   );
 }
@@ -149,7 +200,10 @@ function RunInvestigation({ view, evidence, activity, unavailable, path, notice,
           <h3>Roll back {proposal.service_id}</h3>
           <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
           <p className="muted">Isolated simulator · Proposal version {proposal.version}</p>
-          <Link href={path} className="button primary">Review rollback</Link>
+          <div className="inline-actions">
+            <Link href={path} className="button primary">Review rollback</Link>
+            <Link href={`${path}/activity`} className="button text">View run activity</Link>
+          </div>
         </section>
         <section className="verification">
           <h2>Verification</h2>

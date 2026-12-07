@@ -93,11 +93,11 @@ GRANT SELECT (tenant_id, environment, run_id, operation_id, action_id, version, 
     ON enterpriseops_workflow.rollback_receipts TO review_role;
 ```
 
-### Open assigned investigations from the incident queue
+### Open assigned investigations and run activity
 
-In an identity-enabled dashboard, open **Incidents** and select **Sign in to view assignments**. An assignment opens its investigation in a run-scoped session. Ending the assignment session closes the run sessions opened through it.
+In an identity-enabled dashboard, select **Sign in to view assignments** from **Incidents** or **Agent Runs**. **Open investigation** takes you to the evidence and proposed change. **View run activity** opens the run outcome and its recorded timeline. Both pages share the assignment session. Ending it closes the run sessions opened through it.
 
-For an existing OpenID Connect review deployment, apply [migration 0008](services/api/migrations/0008_investigation_sessions.sql) as the same migration owner used for the review tables. Grant the login configured in `ENTERPRISEOPS_SESSION_ISSUER_DSN` execute access to the four functions listed at the end of the migration. Use the existing `/auth/review/callback` registration. The queue uses the same PostgreSQL run memberships as direct review links.
+For an existing OpenID Connect review deployment, apply [migration 0008](services/api/migrations/0008_investigation_sessions.sql) as the same migration owner used for the review tables. Grant the login configured in `ENTERPRISEOPS_SESSION_ISSUER_DSN` execute access to the four functions listed at the end of the migration. Use the existing `/auth/review/callback` registration. Assignments use the same PostgreSQL run memberships as direct review links.
 
 ## Verify the application
 

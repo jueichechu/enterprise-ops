@@ -14,9 +14,9 @@ export async function GET(request: NextRequest) {
   if (!signIn) return new NextResponse("Review sign-in is unavailable.", { status: 404, headers: responseHeaders });
 
   const flow = readReviewFlow(request.cookies.get(reviewFlowCookie)?.value, request.nextUrl.searchParams.getAll("state"));
-  const path = flow && ("queue" in flow ? "/incidents" : approvalPath(flow.runId, flow.actionId));
+  const path = flow && ("queue" in flow ? flow.returnTo ?? "/incidents" : approvalPath(flow.runId, flow.actionId));
   if (!flow || !path) {
-    return new NextResponse("Start sign-in again from Incidents or your approval link.", { status: 400, headers: responseHeaders });
+    return new NextResponse("Start sign-in again from Incidents, Agent Runs, or your approval link.", { status: 400, headers: responseHeaders });
   }
 
   function complete(response: NextResponse) {
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
   if (maxAge <= 0) return failure("signin");
 
   // Commit a same-origin document before navigating so the Strict session cookie is sent.
-  const label = "queue" in flow ? "Open incident queue" : "Open run review";
+  const label = path === "/runs" ? "Open run history" : "queue" in flow ? "Open incident queue" : "Open run review";
   const response = new NextResponse(
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>${label}</title>`
     + `<meta http-equiv="refresh" content="0;url=${path}"><p><a href="${path}">${label}</a></p></html>`,

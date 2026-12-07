@@ -1,0 +1,252 @@
+"""Start a disposable local dashboard with two assigned synthetic investigations."""
+
+import argparse
+from contextlib import contextmanager, ExitStack, suppress
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from shlex import quote
+from shutil import which
+import signal
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic
+from urllib.request import build_opener, ProxyHandler
+from uuid import UUID, uuid4
+
+import psycopg
+from psycopg.conninfo import make_conninfo
+
+from enterpriseops_api.seed import seed
+from enterpriseops_api.simulator import RollbackProposal, publish_rollback
+from enterpriseops_api.workflow_intake import RunScope, scoped_transaction
+from enterpriseops_api.workflow_worker import process_delivery
+
+from .identity import CLIENT_ID, ISSUER, provider
+
+API = Path(__file__).resolve().parents[1]
+WEB = API.parents[1] / "apps/web"
+NEXT = WEB / "node_modules/next/dist/bin/next"
+
+
+@dataclass(frozen=True)
+class Scenario:
+    tenant: str
+    customer: str
+    incident: str
+    service: str
+    current_release: str
+    previous_release: str
+
+
+SCENARIOS = (
+    Scenario("northstar-commerce", "Northstar Commerce", "INC-1042", "checkout-api", "v2.8.1", "v2.8.0"),
+    Scenario("contoso-retail", "Contoso Retail", "INC-2031", "retail-checkout", "v3.4.2", "v3.4.1"),
+)
+
+
+@dataclass(frozen=True)
+class DemoRun:
+    scope: RunScope
+    operation_id: UUID
+    executor: UUID
+    verifier: UUID
+
+
+@contextmanager
+def temporary_database(directory: Path):
+    data = directory / "pg"
+    sockets = directory / "socket"
+    sockets.mkdir(mode=0o700)
+    subprocess.run(
+        ["initdb", "-D", data, "-U", "demo_admin", "--auth-local=trust", "--auth-host=reject",
+         "--no-locale", "--encoding=UTF8"], check=True, stdout=subprocess.DEVNULL, timeout=30,
+    )
+    try:
+        options = f"-h '' -k {quote(str(sockets))} -c unix_socket_permissions=0700"
+        subprocess.run(
+            ["pg_ctl", "-D", data, "-l", directory / "postgres.log", "-o", options, "-w", "-t", "10", "start"],
+            check=True, stdout=subprocess.DEVNULL, timeout=15,
+        )
+        yield lambda user: make_conninfo(host=str(sockets), dbname="postgres", user=user,
+                                          connect_timeout=3, options="-c statement_timeout=5000")
+    finally:
+        if (data / "postmaster.pid").exists():
+            subprocess.run(
+                ["pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "10", "stop"],
+                check=True, stdout=subprocess.DEVNULL, timeout=15,
+            )
+
+
+def provision(dsn) -> list[DemoRun]:
+    with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
+        admin.execute("""
+            CREATE ROLE demo_migration NOLOGIN;
+            CREATE ROLE demo_proposer LOGIN;
+            CREATE ROLE demo_review LOGIN;
+            CREATE ROLE demo_identity LOGIN;
+            CREATE ROLE demo_worker LOGIN;
+            GRANT CREATE ON DATABASE postgres TO demo_migration;
+            SET ROLE demo_migration;
+        """)
+        for migration in sorted((API / "migrations").glob("*.sql")):
+            admin.execute(migration.read_text())
+        admin.execute(Path(__file__).with_name("grants.sql").read_text())
+        admin.execute("RESET ROLE")
+        with admin.transaction():
+            runs = [provision_scenario(admin, scenario) for scenario in SCENARIOS]
+        # Publish after the fixture rows are committed so the restricted role can see its grant.
+        with psycopg.connect(dsn("demo_proposer")) as proposals:
+            for run, proposer, proposal in runs:
+                publish_rollback(proposals, run.scope, proposer, proposal)
+    return [run for run, _, _ in runs]
+
+
+def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, RollbackProposal]:
+    scope = RunScope(scenario.tenant, "demo", uuid4())
+    proposer, reviewer, executor, verifier = (uuid4() for _ in range(4))
+    proposal = RollbackProposal(
+        action_id=uuid4(), version=1, operation_id=uuid4(), service_id=scenario.service,
+        expected_revision=1, expected_release=scenario.current_release, rollback_release=scenario.previous_release,
+        evidence_refs=(f"deployment-{scenario.incident}",), expires_at=datetime.now(timezone.utc) + timedelta(hours=8),
+    )
+    admin.execute(
+        """INSERT INTO enterpriseops_workflow.simulator_deployments
+                  (tenant_id, environment, run_id, service_id, release, rollback_release,
+                   revision, healthy, rollback_healthy)
+           VALUES (%s, %s, %s, %s, %s, %s, 1, false, true)""",
+        (*scope.key, scenario.service, scenario.current_release, scenario.previous_release),
+    )
+    with admin.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO enterpriseops_workflow.simulator_permissions
+                      (tenant_id, environment, run_id, principal_id, permission)
+               VALUES (%s, %s, %s, %s, %s)""",
+            [(*scope.key, principal, permission) for principal, permission in (
+                (proposer, "propose"), (reviewer, "approve"), (executor, "execute"), (verifier, "verify"),
+            )],
+        )
+    admin.execute(
+        """INSERT INTO enterpriseops_workflow.identity_run_memberships
+                  (issuer, subject, tenant_id, environment, run_id, principal_id)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (ISSUER, scenario.tenant, *scope.key, reviewer),
+    )
+    return DemoRun(scope, proposal.operation_id, executor, verifier), proposer, proposal
+
+
+def run_pending_rollbacks(worker, runs: list[DemoRun]) -> None:
+    for run in runs:
+        with scoped_transaction(worker, run.scope):
+            queued = worker.execute(
+                """SELECT task.task_id
+                     FROM enterpriseops_workflow.accepted_tasks AS task
+                     JOIN enterpriseops_workflow.dispatch_outbox AS delivery
+                       USING (tenant_id, environment, run_id, task_id)
+                    WHERE (task.tenant_id, task.environment, task.run_id, task.operation_id) = (%s, %s, %s, %s)
+                      AND delivery.completed_at IS NULL AND task.request->>'kind' = 'execute_approved_rollback'""",
+                (*run.scope.key, run.operation_id),
+            ).fetchone()
+        if queued:
+            process_delivery(worker, run.scope, queued[0], None,
+                             rollback_executor=run.executor, rollback_verifier=run.verifier)
+
+
+def free_port(requested: int = 0) -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", requested))
+        return listener.getsockname()[1]
+
+
+@contextmanager
+def serve(command: list[str], cwd: Path, env: dict[str, str], ready_url: str, stop: Event):
+    opener = build_opener(ProxyHandler({}))
+    process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+    try:
+        deadline = monotonic() + 30
+        while process.poll() is None and monotonic() < deadline and not stop.is_set():
+            try:
+                with opener.open(ready_url, timeout=2) as response:
+                    if response.status == 200:
+                        break
+            except OSError:
+                stop.wait(0.2)
+        else:
+            raise RuntimeError(f"Local service did not start at {ready_url}.")
+        yield process
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=0, help="dashboard port (default: choose an available port)")
+    args = parser.parse_args()
+    if os.name != "posix" or os.geteuid() == 0 or not all(which(command) for command in ("initdb", "pg_ctl", "node")):
+        parser.error("Use a non-root Unix account with PostgreSQL server tools and Node.js on PATH.")
+    if not NEXT.is_file() or not (WEB / ".next/BUILD_ID").is_file():
+        parser.error("Install and build apps/web before starting the demo.")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535.")
+    for name in tuple(os.environ):
+        if name.startswith(("PG", "ENTERPRISEOPS_")) or name.lower().endswith("_proxy"):
+            del os.environ[name]
+    web_port = free_port(args.port)
+    api_port = free_port()
+    while api_port == web_port:
+        api_port = free_port()
+    origin, api_url = f"http://localhost:{web_port}", f"http://127.0.0.1:{api_port}"
+    stop = Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, lambda *_: stop.set())
+    with TemporaryDirectory(prefix="enterpriseops-demo-", dir="/tmp") as temporary, ExitStack() as stack:
+        directory = Path(temporary)
+        dsn = stack.enter_context(temporary_database(directory))
+        runs = provision(dsn)
+        identity_url, client_secret = stack.enter_context(
+            provider(origin + "/auth/review/callback", {scenario.tenant: scenario.customer for scenario in SCENARIOS}),
+        )
+        evidence = directory / "evidence.sqlite3"
+        seed(evidence)
+        identity = {"ENTERPRISEOPS_OIDC_ISSUER": ISSUER, "ENTERPRISEOPS_OIDC_AUDIENCE": CLIENT_ID}
+        api = stack.enter_context(serve(
+            [sys.executable, "-m", "uvicorn", "enterpriseops_api.main:app", "--host", "127.0.0.1", "--port",
+             str(api_port), "--no-access-log"], API, os.environ | identity | {
+                "ENTERPRISEOPS_EVIDENCE_DB": str(evidence), "ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"),
+                "ENTERPRISEOPS_SESSION_ISSUER_DSN": dsn("demo_identity"), "ENTERPRISEOPS_OIDC_JWKS_URL": identity_url + "/keys",
+            }, api_url + "/health", stop,
+        ))
+        web = stack.enter_context(serve(
+            ["node", str(NEXT), "start", "--hostname", "127.0.0.1", "--port", str(web_port)],
+            WEB, os.environ | identity | {
+                "ENTERPRISEOPS_WEB_ORIGIN": origin, "ENTERPRISEOPS_API_URL": api_url,
+                "ENTERPRISEOPS_OIDC_AUTHORIZATION_URL": identity_url + "/authorize",
+                "ENTERPRISEOPS_OIDC_TOKEN_URL": identity_url + "/token", "ENTERPRISEOPS_OIDC_CLIENT_SECRET": client_secret,
+                "NEXT_TELEMETRY_DISABLED": "1",
+            }, f"http://127.0.0.1:{web_port}/incidents", stop,
+        ))
+        worker = stack.enter_context(psycopg.connect(dsn("demo_worker")))
+        print(f"Open {origin}/incidents and sign in as a fictional reviewer.", flush=True)
+        print("Ctrl+C stops the demo and discards its local state.", flush=True)
+        while not stop.wait(0.5):
+            if api.poll() is not None or web.poll() is not None:
+                raise RuntimeError("A demo server stopped unexpectedly.")
+            run_pending_rollbacks(worker, runs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"Demo stopped: {error}")

@@ -24,6 +24,23 @@ npm --prefix apps/web run dev
 
 Open [EnterpriseOps](http://127.0.0.1:3001/). The sample workspace has two fictional customers. Review the evidence, then approve or reject a simulated rollback. Reloading the page resets the sample workspace.
 
+### Run the signed-in local demo
+
+Use Node.js 22.12 or later, Python 3.14, and PostgreSQL 18 server tools (`initdb` and `pg_ctl`) on your PATH. From the repository root, run these commands as a regular macOS or Linux user.
+
+```bash
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+cd services/api
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m enterpriseops_demo
+```
+
+Open the localhost address printed by the launcher. Select **Sign in to view assignments** and choose a fictional reviewer. Each reviewer has one assigned investigation. Approve a simulated rollback, then refresh its activity in **Agent Runs** to see the saved execution and verification. You can also reject a change or sign in as the other reviewer to explore a different investigation.
+
+The launcher starts a disposable PostgreSQL instance, a local sign-in provider, the dashboard, and a rollback worker. It runs with synthetic data and needs no cloud credentials. Press Ctrl+C to stop the services and discard the demo state. Start it again for fresh assignments.
+
 ### Read deployment evidence from the local service
 
 With Python 3.14, run these commands from the repository root in one terminal.

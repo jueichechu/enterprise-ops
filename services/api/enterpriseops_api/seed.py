@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import TypeAdapter
 
-from .main import DEFAULT_DATABASE
+from .deployments import DEFAULT_DATABASE
 from .models import DeploymentEvidence
 
 FIXTURE = Path(__file__).with_name("deployments.json")

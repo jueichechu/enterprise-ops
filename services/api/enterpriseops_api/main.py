@@ -23,7 +23,7 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
     if approval_dsn:
-        app.include_router(create_approval_router(approval_dsn, github_sources))
+        app.include_router(create_approval_router(approval_dsn, github_sources, evidence_database=database))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))
     if identity is not None:

@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
+import { IconChevronRight, IconCode } from "@tabler/icons-react";
 import { StatusLabel, VersionChange } from "@/components/workflow-ui";
+import type { DeploymentEvidence } from "@/contracts/investigation";
 import { reviewSignIn } from "@/lib/review-sign-in";
 import {
   approvalCookie, approvalPath, readInvestigationActivity, readInvestigationDeploymentEvidence, readRunApproval,
-  readRunDeploymentEvidence, type InvestigationActivity, type ProposalView, type RunDeploymentEvidence,
+  readProposalReleaseEvidence, readRunDeploymentEvidence, type InvestigationActivity, type ProposalView, type RunDeploymentEvidence,
 } from "@/lib/run-approvals";
 import { collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
 import { InvestigationTimeline } from "./investigation-activity";
@@ -61,11 +63,12 @@ export async function RunReview({ params, searchParams, mode = "approval" }: Run
   const jar = await cookies();
   const token = jar.get(approvalCookie)?.value;
   const investigation = mode === "investigation";
-  const [result, evidence, activity] = await Promise.all([
+  const [result, evidence, activity, release] = await Promise.all([
     readRunApproval(runId, actionId, token),
     mode === "activity" ? null :
       investigation ? readInvestigationDeploymentEvidence(runId, actionId, token) : readRunDeploymentEvidence(runId, token),
     mode === "approval" ? null : readInvestigationActivity(runId, actionId, token),
+    investigation ? readProposalReleaseEvidence(runId, actionId, token) : null,
   ]);
   const timeline = result.ok && activity?.ok && activity.value.proposal_version === result.value.proposal.version
     ? activity.value : null;
@@ -82,7 +85,11 @@ export async function RunReview({ params, searchParams, mode = "approval" }: Run
     );
   }
   if (investigation && result.ok) {
+    const ledger = release?.ok ? release.value : null;
+    const matchesProposal = ledger?.proposal_fingerprint === result.value.fingerprint;
     return <RunInvestigation view={result.value} evidence={evidence?.ok ? evidence.value : null}
+      releaseEvidence={matchesProposal ? ledger.evidence : null}
+      releaseUnavailable={(release?.ok === false && release.reason === "unavailable") || Boolean(ledger && !matchesProposal)}
       activity={timeline} unavailable={!evidence?.ok} path={path} notice={notice} runId={runId} actionId={actionId} />;
   }
   const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
@@ -170,8 +177,9 @@ function RunActivity({ view, activity, runId, path }: {
   );
 }
 
-function RunInvestigation({ view, evidence, activity, unavailable, path, notice, runId, actionId }: {
+function RunInvestigation({ view, evidence, activity, unavailable, releaseEvidence, releaseUnavailable, path, notice, runId, actionId }: {
   view: ProposalView; evidence: RunDeploymentEvidence | null; activity: InvestigationActivity | null; unavailable: boolean;
+  releaseEvidence: DeploymentEvidence | null; releaseUnavailable: boolean;
   path: string; notice: string | null; runId: string; actionId: string;
 }) {
   const { proposal, delivery, deployment_incident_id: deploymentIncident } = view;
@@ -188,6 +196,7 @@ function RunInvestigation({ view, evidence, activity, unavailable, path, notice,
           <p className="muted">{view.tenant_id} · {proposal.service_id} · {view.environment}</p>
         </header>
         {notice && <p role="alert">{notice}</p>}
+        <ReleaseLedger evidence={releaseEvidence} unavailable={releaseUnavailable} />
         <GitHubDeployments evidence={evidence?.incident_id === deploymentIncident ? evidence : null}
           unavailable={unavailable} incidentId={deploymentIncident}
           runId={runId} actionId={actionId} refreshPath={`${path}/investigation`} />
@@ -217,6 +226,38 @@ function RunInvestigation({ view, evidence, activity, unavailable, path, notice,
         </section>
       </aside>
     </div>
+  );
+}
+
+function ReleaseLedger({ evidence, unavailable }: { evidence: DeploymentEvidence | null; unavailable: boolean }) {
+  if (!evidence && !unavailable) return null;
+  return (
+    <section className="evidence-section release-ledger" aria-labelledby="release-ledger-heading">
+      <h2 id="release-ledger-heading">Release evidence</h2>
+      {evidence ? (
+        <details>
+          <summary className="evidence-row">
+            <span className="evidence-item"><IconCode size={25} stroke={1.6} aria-hidden="true" />{evidence.title}</span>
+            <span>{evidence.source}</span>
+            <span className="evidence-detail">Synthetic release record</span>
+            <IconChevronRight className="release-ledger-chevron" size={19} aria-hidden="true" />
+          </summary>
+          <div className="release-ledger-record">
+            <p>{evidence.summary}</p>
+            <p>{evidence.detail.change}</p>
+            <dl className="detail-list">
+              <div><dt>Previous release</dt><dd>{evidence.detail.previousRelease}</dd></div>
+              <div><dt>Deployed release</dt><dd>{evidence.detail.deployedRelease}</dd></div>
+              <div><dt>Recorded</dt><dd><time dateTime={evidence.observedAt}>
+                {deadlineFormat.format(new Date(evidence.observedAt))} UTC
+              </time></dd></div>
+              <div><dt>Source record</dt><dd>{evidence.sourceRecordId}</dd></div>
+            </dl>
+            <p className="muted">{evidence.notice}</p>
+          </div>
+        </details>
+      ) : <p className="muted" role="status">The linked release evidence is unavailable. Refresh evidence to try again.</p>}
+    </section>
   );
 }
 

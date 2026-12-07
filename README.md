@@ -37,7 +37,7 @@ python3.14 -m venv .venv
 .venv/bin/python -m enterpriseops_demo
 ```
 
-Open the localhost address printed by the launcher. Select **Sign in to view assignments** and choose a fictional reviewer. Each reviewer has one assigned investigation. Approve a simulated rollback, then refresh its activity in **Agent Runs** to see the saved execution and verification. You can also reject a change or sign in as the other reviewer to explore a different investigation.
+Open the localhost address printed by the launcher. Select **Sign in to view assignments** and choose a fictional reviewer. Each reviewer has one assigned investigation. Open **Release evidence** to inspect the exact synthetic deployment linked to the rollback proposal. Approve a simulated rollback, then refresh its activity in **Agent Runs** to see the saved execution and verification. You can also reject a change or sign in as the other reviewer to explore a different investigation.
 
 The launcher starts a disposable PostgreSQL instance, a local sign-in provider, the dashboard, and a rollback worker. It runs with synthetic data and needs no cloud credentials. Press Ctrl+C to stop the services and discard the demo state. Start it again for fresh assignments.
 

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { deploymentSchema } from "./deployment-evidence";
 
 const uuid = z.uuid();
 export const approvalToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -127,6 +128,16 @@ export function readRunDeploymentEvidence(runId: string, token?: string): Promis
 export function readInvestigationDeploymentEvidence(runId: string, actionId: string, token?: string) {
   const path = proposalApiPath(runId, actionId);
   return request(path && `${path}/deployment-evidence`, token, deploymentEvidenceSchema.nullable());
+}
+
+const releaseEvidenceSchema = z.object({
+  proposal_fingerprint: decisionInput.shape.fingerprint,
+  evidence: deploymentSchema,
+}).nullable();
+
+export function readProposalReleaseEvidence(runId: string, actionId: string, token?: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/release-evidence`, token, releaseEvidenceSchema);
 }
 
 const activityEvent = z.object({ id: z.string(), occurred_at: z.iso.datetime({ offset: true }) });

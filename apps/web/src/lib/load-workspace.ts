@@ -1,27 +1,9 @@
-import { z } from "zod";
-import type { DeploymentEvidence } from "@/contracts/investigation";
 import type { paths } from "@/contracts/schema";
+import { deploymentSchema } from "./deployment-evidence";
 import { fixtureInvestigationProvider } from "./fixture-investigations";
 import type { FixtureWorkspace, InvestigationFixture } from "./investigation-provider";
 
 const deploymentRoute = "/v1/customers/{customerId}/incidents/{incidentId}/deployment" satisfies keyof paths;
-const deploymentSchema: z.ZodType<DeploymentEvidence> = z.strictObject({
-  id: z.string(),
-  customerId: z.string(),
-  incidentId: z.string(),
-  title: z.string(),
-  source: z.string(),
-  sourceRecordId: z.string(),
-  observedAt: z.iso.datetime({ offset: true }),
-  summary: z.string(),
-  notice: z.string(),
-  detail: z.strictObject({
-    kind: z.literal("deployment"),
-    change: z.string(),
-    previousRelease: z.string(),
-    deployedRelease: z.string(),
-  }),
-});
 
 async function loadDeployment(baseUrl: string, fixture: InvestigationFixture): Promise<InvestigationFixture> {
   const { investigation } = fixture;

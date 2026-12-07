@@ -21,6 +21,7 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.conninfo import make_conninfo
 
+from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
 from enterpriseops_api.workflow_intake import RunScope, scoped_transaction
@@ -112,7 +113,9 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
     proposal = RollbackProposal(
         action_id=uuid4(), version=1, operation_id=uuid4(), service_id=scenario.service,
         expected_revision=1, expected_release=scenario.current_release, rollback_release=scenario.previous_release,
-        evidence_refs=(f"deployment-{scenario.incident}",), expires_at=datetime.now(timezone.utc) + timedelta(hours=8),
+        evidence_refs=(f"deployment-{scenario.incident}",
+                       deployment_record_id(scenario.tenant, scenario.service, scenario.current_release)),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=8),
     )
     admin.execute(
         """INSERT INTO enterpriseops_workflow.simulator_deployments

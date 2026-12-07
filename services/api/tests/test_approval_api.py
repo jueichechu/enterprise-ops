@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -6,8 +7,10 @@ import json
 import os
 from pathlib import Path
 from secrets import token_urlsafe
+import sqlite3
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from uuid import UUID, uuid4
 
@@ -15,9 +18,11 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege, LockNotAvailable
 
+from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.github_deployments import GitHubSource
 from enterpriseops_api.incident_deployments import INCIDENT_READ, IncidentDeploymentRead
 from enterpriseops_api.main import create_app
+from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import (
     RollbackProposal, decide_rollback, execute_queued_rollback, publish_rollback, revoke_rollback,
 )
@@ -122,6 +127,41 @@ class ApprovalApiTest(unittest.TestCase):
                 self.assertEqual(
                     self.client.post(self.path + "/decision", headers=headers, json=self.body).status_code, 401,
                 )
+
+    def test_release_evidence_requires_the_exact_run_and_proposal_binding(self):
+        directory = self.enterContext(TemporaryDirectory())
+        evidence_db = Path(directory) / "evidence.sqlite3"
+        seed(evidence_db)
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=APPROVAL_API)
+        client = self.enterContext(TestClient(create_app(evidence_db, approval_dsn=dsn)))
+        path, headers = self.path + "/release-evidence", self.credentials()
+        self.assertIsNone(client.get(path, headers=headers).json())
+
+        reference = deployment_record_id(self.scope.tenant_id, self.proposal.service_id, self.proposal.expected_release)
+        proposal = self.proposal.model_copy(update={"version": 2, "evidence_refs": (*self.proposal.evidence_refs, reference)})
+        with self.database.connect(SIMULATOR) as connection:
+            fingerprint = publish_rollback(connection, self.scope, self.proposer, proposal)
+
+        response = client.get(path, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json()["proposal_fingerprint"], fingerprint)
+        record = response.json()["evidence"]
+        self.assertEqual((record["customerId"], record["incidentId"], record["sourceRecordId"]),
+                         ("northstar-commerce", "INC-1042", reference))
+        self.assertEqual((record["detail"]["deployedRelease"], record["detail"]["previousRelease"]), ("v2.8.1", "v2.8.0"))
+        self.assertEqual(client.get(path).status_code, 401)
+        foreign = self.credentials(scope=replace(self.scope, tenant_id="contoso-retail"))
+        self.assertEqual(client.get(path, headers=foreign).status_code, 404)
+        self.assertEqual(client.get(path, headers=self.credentials(revoked=True)).status_code, 401)
+
+        with closing(sqlite3.connect(evidence_db)) as store, store:
+            store.execute("UPDATE deployments SET payload = json_set(payload, '$.detail.previousRelease', 'v2.7.9') "
+                          "WHERE customer_id = 'northstar-commerce' AND incident_id = 'INC-1042'")
+        mismatched = client.get(path, headers=headers)
+        self.assertEqual(mismatched.status_code, 503)
+        self.assertEqual(mismatched.headers["cache-control"], "no-store")
+        self.assertNotIn("v2.7.9", mismatched.text)
 
     def test_deployment_evidence_respects_run_session_and_current_source(self):
         source = GitHubSource("fixture-owner/demo", "synthetic")

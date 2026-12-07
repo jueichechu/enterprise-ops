@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 import json
+from pathlib import Path
 import re
+import sqlite3
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,7 +20,9 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .deployments import deployment_record_id, read_deployment
 from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
+from .models import DeploymentEvidence
 from .simulator import (
     Decision, Fingerprint, RollbackDelivery, RollbackForbidden, RollbackProposal, RollbackRejected,
     Version, record_rollback_decision,
@@ -77,6 +81,11 @@ class ProposalView(BaseModel):
     delivery: DeliveryView | None
     deployment_incident_id: str | None = None
     incident_id: str | None = None
+
+
+class ProposalReleaseEvidence(BaseModel):
+    proposal_fingerprint: Fingerprint
+    evidence: DeploymentEvidence
 
 
 @dataclass(frozen=True)
@@ -193,7 +202,9 @@ def _deployment_request(view: ProposalView, sources: DeploymentSources) -> Incid
     )
 
 
-def create_approval_router(dsn: str, sources: DeploymentSources | None = None) -> APIRouter:
+def create_approval_router(
+    dsn: str, sources: DeploymentSources | None = None, *, evidence_database: Path,
+) -> APIRouter:
     router = APIRouter(prefix="/v1/approval-runs/{run_id}/proposals/{action_id}")
     sources = sources or {}
 
@@ -207,6 +218,30 @@ def create_approval_router(dsn: str, sources: DeploymentSources | None = None) -
             view.deployment_incident_id = collection.incident_id if collection is not None else None
         response.headers["Cache-Control"] = "no-store"
         return view
+
+    @router.get("/release-evidence", operation_id="readProposalReleaseEvidence")
+    def read_release_evidence(
+        run_id: UUID, action_id: UUID, credentials: Credential, response: Response,
+    ) -> ProposalReleaseEvidence | None:
+        response.headers["Cache-Control"] = "no-store"
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            view = _proposal_view(cursor, session, action_id)
+            proposal, tenant = view.proposal, session.scope.tenant_id
+            reference = deployment_record_id(tenant, proposal.service_id, proposal.expected_release)
+            if reference not in proposal.evidence_refs:
+                return None
+            incidents = deployment_incident_ids(proposal.evidence_refs)
+            if len(incidents) != 1:
+                raise approval_error(503, "The proposal release evidence has no unique incident.")
+            try:
+                evidence = read_deployment(evidence_database, tenant, next(iter(incidents)))
+            except (sqlite3.Error, ValueError):
+                raise approval_error(503, "The proposal release evidence is unavailable.") from None
+            if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
+                reference, proposal.expected_release, proposal.rollback_release,
+            ):
+                raise approval_error(503, "The release evidence does not match the proposal.")
+            return ProposalReleaseEvidence(proposal_fingerprint=view.fingerprint, evidence=evidence)
 
     @router.post("/deployment-evidence", operation_id="queueRunDeploymentEvidence", status_code=202)
     def collect_evidence(

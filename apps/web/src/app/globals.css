@@ -410,6 +410,20 @@ select {
   overflow-wrap: break-word;
 }
 
+.release-ledger summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.release-ledger details[open] .release-ledger-chevron {
+  transform: rotate(90deg);
+}
+
+.release-ledger-record {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
 .progress-steps {
   position: relative;
   display: flex;

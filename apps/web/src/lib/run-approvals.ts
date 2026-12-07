@@ -129,6 +129,30 @@ export function readInvestigationDeploymentEvidence(runId: string, actionId: str
   return request(path && `${path}/deployment-evidence`, token, deploymentEvidenceSchema.nullable());
 }
 
+const activityEvent = z.object({ id: z.string(), occurred_at: z.iso.datetime({ offset: true }) });
+const investigationActivity = z.object({
+  proposal_version: z.number().int().positive(),
+  events: z.array(z.union([
+    activityEvent.extend({
+      kind: z.enum(["collection_requested", "deployments_collected", "no_deployments", "collection_rate_limited",
+        "collection_unavailable", "collection_invalid"]),
+      page: z.number().int().positive(),
+    }),
+    activityEvent.extend({
+      kind: z.enum(["approved", "rejected", "approval_revoked", "rollback_applied", "rollback_blocked",
+        "rollback_invalid", "recovery_verified", "recovery_failed"]),
+      version: z.number().int().positive(),
+      release: z.string(),
+    }),
+  ])).max(24),
+});
+export type InvestigationActivity = z.infer<typeof investigationActivity>;
+
+export function readInvestigationActivity(runId: string, actionId: string, token?: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/activity`, token, investigationActivity);
+}
+
 export function submitRunDecision(runId: string, actionId: string, token: string | undefined, decision: DecisionInput) {
   const path = proposalApiPath(runId, actionId);
   return request(path && `${path}/decision`, token, decisionSchema, { method: "POST", body: decision });

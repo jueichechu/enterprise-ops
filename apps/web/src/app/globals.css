@@ -485,6 +485,20 @@ select {
   margin: 0 5px;
 }
 
+.investigation-timeline {
+  margin-top: 28px;
+  overflow-wrap: anywhere;
+}
+
+.investigation-timeline .activity-row > svg {
+  flex: none;
+}
+
+.investigation-timeline .activity-detail {
+  display: block;
+  font-size: 13px;
+}
+
 .action-rail {
   margin-top: 29px;
   margin-bottom: 30px;

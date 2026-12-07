@@ -9,6 +9,7 @@ from .approval_api import create_approval_router
 from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
+from .investigation_activity import create_investigation_activity_router
 from .models import DeploymentEvidence
 from .run_deployment_evidence import create_run_deployment_router
 
@@ -24,6 +25,7 @@ def create_app(
     if approval_dsn:
         app.include_router(create_approval_router(approval_dsn, github_sources))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
+        app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))
     if identity is not None:
         app.include_router(create_identity_session_router(identity))
 

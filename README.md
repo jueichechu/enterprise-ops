@@ -86,6 +86,13 @@ Results include the repository, environment, deployment IDs, commit hashes, and 
 
 From a signed-in run approval, select **Open investigation** to see GitHub evidence for the incident referenced by the rollback proposal. **Collect GitHub deployments** queues a fresh first page when the proposal references a single configured deployment incident, such as `deployment-INC-1042`. Use **Refresh evidence** after the worker completes the read, then select **Review rollback** to return to the approval. Enable the same source bindings on the approval API and give its review role select access to the `completed_at` column on `enterpriseops_workflow.dispatch_outbox` for the collection timestamp.
 
+The investigation's **Activity** section shows the ten most recent collection requests and their saved outcomes alongside the current proposal's decision, simulator receipt, and verification. Refreshing evidence also refreshes activity. To enable receipt readback, grant the role configured in `ENTERPRISEOPS_APPROVALS_DSN` the following column access, substituting its login for `review_role`.
+
+```sql
+GRANT SELECT (tenant_id, environment, run_id, operation_id, action_id, version, fingerprint, release, executed_at)
+    ON enterpriseops_workflow.rollback_receipts TO review_role;
+```
+
 ### Open assigned investigations from the incident queue
 
 In an identity-enabled dashboard, open **Incidents** and select **Sign in to view assignments**. An assignment opens its investigation in a run-scoped session. Ending the assignment session closes the run sessions opened through it.

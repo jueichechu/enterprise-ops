@@ -164,14 +164,24 @@ class ApprovalApiTest(unittest.TestCase):
             self.assertEqual(client.get(path, headers=headers).json()["incident_id"], other_incident)
             investigation_path = self.path + "/deployment-evidence"
             self.assertEqual(client.get(investigation_path, headers=headers).json(), view)
+            activity_path = self.path + "/activity"
+            activity = client.get(activity_path, headers=headers)
+            self.assertEqual(activity.status_code, 200, activity.text)
+            self.assertEqual(activity.headers["cache-control"], "no-store")
+            self.assertEqual([event["kind"] for event in activity.json()["events"]],
+                             ["collection_requested", "deployments_collected"])
+            self.assertEqual(datetime.fromisoformat(activity.json()["events"][-1]["occurred_at"]), committed.completed_at)
             foreign = self.credentials(scope=RunScope("contoso-retail", self.scope.environment, self.scope.run_id))
             other_run = self.credentials(scope=replace(self.scope, run_id=uuid4()))
             self.assertIsNone(client.get(path, headers=foreign).json())
             self.assertEqual(client.get(investigation_path, headers=foreign).status_code, 404)
+            self.assertEqual(client.get(activity_path, headers=foreign).status_code, 404)
+            self.assertEqual(client.get(activity_path).status_code, 401)
             for invalid in (other_run, self.credentials(revoked=True), {}):
                 self.assertEqual(client.get(path, headers=invalid).status_code, 401)
             sources[binding] = GitHubSource("fixture-owner/replacement", source.environment)
             self.assertIsNone(client.get(investigation_path, headers=headers).json())
+            self.assertEqual(client.get(activity_path, headers=headers).json()["events"], [])
 
     def test_run_review_queues_only_one_collection_and_replays_the_receipt(self):
         binding = (self.scope.tenant_id, self.scope.environment, "INC-1042")
@@ -332,6 +342,9 @@ class ApprovalApiTest(unittest.TestCase):
         result = self.process(task_id)
         self.assertEqual(result.result["outcome"], "blocked")
         self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+        activity = self.client.get(self.path + "/activity", headers=self.credentials())
+        self.assertEqual([event["kind"] for event in activity.json()["events"]],
+                         ["approved", "approval_revoked", "rollback_blocked"])
 
     def test_worker_records_unhealthy_verification_separately_from_execution(self):
         task_id = self.approve()
@@ -346,15 +359,32 @@ class ApprovalApiTest(unittest.TestCase):
 
     def test_worker_recovers_an_effect_committed_before_result_was_recorded(self):
         task_id = self.approve()
+        path, headers = self.path + "/activity", self.credentials()
+        self.assertEqual([event["kind"] for event in self.client.get(path, headers=headers).json()["events"]], ["approved"])
         with self.database.connect(ROLLBACK_WORKER) as worker:
             lease = claim_task(worker, self.scope, task_id)
             receipt, _ = execute_queued_rollback(worker, self.scope, self.executor, lease)
             self.assertIsNone(get_task_result(worker, self.scope, task_id))
+        applied = self.client.get(path, headers=headers).json()["events"]
+        self.assertEqual([event["kind"] for event in applied], ["approved", "rollback_applied"])
+        self.assertEqual(datetime.fromisoformat(applied[-1]["occurred_at"]), receipt.executed_at)
         self.expire(task_id)
         result = self.process(task_id)
         self.assertEqual(result.result["receipt"]["executed_at"], receipt.executed_at.isoformat())
         self.assertEqual(result.result["outcome"], "verified")
         self.assertEqual(self.target(), ("v2.8.0", 2, 1))
+        verified = self.client.get(path, headers=headers).json()
+        self.assertEqual(verified["proposal_version"], self.proposal.version)
+        self.assertEqual(verified["events"][:-1], applied)
+        self.assertEqual(verified["events"][-1]["kind"], "recovery_verified")
+        self.assertEqual(datetime.fromisoformat(verified["events"][-1]["occurred_at"]), result.completed_at)
+        self.process(task_id)
+        self.assertEqual(self.client.get(path, headers=headers).json(), verified)
+
+        with self.database.connect(SIMULATOR) as connection:
+            newer = self.proposal.model_copy(update={"version": 2, "operation_id": uuid4()})
+            publish_rollback(connection, self.scope, self.proposer, newer)
+        self.assertEqual(self.client.get(path, headers=headers).json(), {"proposal_version": 2, "events": []})
 
     def test_expired_or_forged_lease_cannot_authorize_execution(self):
         task_id = self.approve()
@@ -407,6 +437,8 @@ class ApprovalApiTest(unittest.TestCase):
                 "SELECT token_digest FROM enterpriseops_workflow.approval_run_sessions",
                 "DELETE FROM enterpriseops_workflow.approval_run_sessions",
                 "UPDATE enterpriseops_workflow.rollback_proposals SET version = 2",
+                "SELECT executor_id FROM enterpriseops_workflow.rollback_receipts",
+                "UPDATE enterpriseops_workflow.rollback_receipts SET executed_at = statement_timestamp()",
                 "UPDATE enterpriseops_workflow.simulator_deployments SET healthy = true",
             ):
                 with self.subTest(query=query), self.assertRaises(InsufficientPrivilege):

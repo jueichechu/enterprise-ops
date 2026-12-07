@@ -5,10 +5,11 @@ import { notFound } from "next/navigation";
 import { StatusLabel, VersionChange } from "@/components/workflow-ui";
 import { reviewSignIn } from "@/lib/review-sign-in";
 import {
-  approvalCookie, approvalPath, readInvestigationDeploymentEvidence, readRunApproval, readRunDeploymentEvidence,
-  type ProposalView, type RunDeploymentEvidence,
+  approvalCookie, approvalPath, readInvestigationActivity, readInvestigationDeploymentEvidence, readRunApproval,
+  readRunDeploymentEvidence, type InvestigationActivity, type ProposalView, type RunDeploymentEvidence,
 } from "@/lib/run-approvals";
 import { collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
+import { InvestigationTimeline } from "./investigation-activity";
 
 const messages: Record<string, string> = {
   session: "This session is invalid or expired. Enter a current review token.",
@@ -57,13 +58,15 @@ export async function RunReview({ params, searchParams, investigation = false }:
   const notice = typeof query.notice === "string" && Object.hasOwn(messages, query.notice) ? messages[query.notice] : null;
   const jar = await cookies();
   const token = jar.get(approvalCookie)?.value;
-  const [result, evidence] = await Promise.all([
+  const [result, evidence, activity] = await Promise.all([
     readRunApproval(runId, actionId, token),
     investigation ? readInvestigationDeploymentEvidence(runId, actionId, token) : readRunDeploymentEvidence(runId, token),
+    investigation ? readInvestigationActivity(runId, actionId, token) : null,
   ]);
   const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
   if (investigation && result.ok) {
     return <RunInvestigation view={result.value} evidence={evidence.ok ? evidence.value : null}
+      activity={activity?.ok && activity.value.proposal_version === result.value.proposal.version ? activity.value : null}
       unavailable={!evidence.ok} path={path} notice={notice} runId={runId} actionId={actionId} />;
   }
 
@@ -116,8 +119,8 @@ export async function RunReview({ params, searchParams, investigation = false }:
   );
 }
 
-function RunInvestigation({ view, evidence, unavailable, path, notice, runId, actionId }: {
-  view: ProposalView; evidence: RunDeploymentEvidence | null; unavailable: boolean;
+function RunInvestigation({ view, evidence, activity, unavailable, path, notice, runId, actionId }: {
+  view: ProposalView; evidence: RunDeploymentEvidence | null; activity: InvestigationActivity | null; unavailable: boolean;
   path: string; notice: string | null; runId: string; actionId: string;
 }) {
   const { proposal, delivery, deployment_incident_id: deploymentIncident } = view;
@@ -137,6 +140,7 @@ function RunInvestigation({ view, evidence, unavailable, path, notice, runId, ac
         <GitHubDeployments evidence={evidence?.incident_id === deploymentIncident ? evidence : null}
           unavailable={unavailable} incidentId={deploymentIncident}
           runId={runId} actionId={actionId} refreshPath={`${path}/investigation`} />
+        <InvestigationTimeline activity={activity} />
       </div>
       <aside className="action-rail" aria-label="Proposed change and verification">
         <section className="action-panel">

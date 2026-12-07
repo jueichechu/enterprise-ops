@@ -1,6 +1,7 @@
 """Expose saved GitHub deployment evidence through a scoped review session."""
 
 import json
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -21,20 +22,26 @@ class DeploymentEvidenceRecord(BaseModel):
     updated_at: AwareDatetime
 
 
+DeploymentOutcome = Literal["queued", "processing", "found", "not_found", "rate_limited", "source_unavailable", "invalid_request"]
+
+
 class RunDeploymentEvidence(BaseModel):
     incident_id: str
     repository: str
     github_environment: str
     page: PositiveInt
-    outcome: Literal["queued", "processing", "found", "not_found", "rate_limited", "source_unavailable", "invalid_request"]
+    outcome: DeploymentOutcome
     collected_at: AwareDatetime | None = None
     records: list[DeploymentEvidenceRecord] = Field(default_factory=list)
     next_page: PositiveInt | None = None
 
 
-def _latest_page(
-    cursor: Cursor, scope: RunScope, sources: DeploymentSources, *, incident_id: str | None = None,
-) -> RunDeploymentEvidence | None:
+DeploymentTaskRow = tuple[UUID, datetime, dict, dict | None, datetime | None, bool]
+
+
+def deployment_tasks(
+    cursor: Cursor, scope: RunScope, sources: DeploymentSources, *, incident_id: str | None = None, limit: int = 1,
+) -> list[DeploymentTaskRow]:
     authorized = [
         {"incident_id": incident, "repository": source.repository, "environment": source.environment}
         for (tenant, environment, incident), source in sources.items()
@@ -42,9 +49,9 @@ def _latest_page(
         and incident_id in (None, incident)
     ]
     if not authorized:
-        return None
-    row = cursor.execute(
-        """SELECT task.request, delivery.result, delivery.completed_at,
+        return []
+    return cursor.execute(
+        """SELECT task.task_id, task.accepted_at, task.request, delivery.result, delivery.completed_at,
                   COALESCE(delivery.lease_expires_at > statement_timestamp(), false)
              FROM enterpriseops_workflow.accepted_tasks AS task
              JOIN enterpriseops_workflow.dispatch_outbox AS delivery
@@ -56,13 +63,13 @@ def _latest_page(
             WHERE (task.tenant_id, task.environment, task.run_id) = (%s, %s, %s)
               AND task.request->>'kind' = %s
             ORDER BY task.accepted_at DESC, task.task_id DESC
-            LIMIT 1""",
-        (Jsonb(authorized), *scope.key, INCIDENT_READ),
-    ).fetchone()
-    if row is None:
-        return None
+            LIMIT %s""",
+        (Jsonb(authorized), *scope.key, INCIDENT_READ, limit),
+    ).fetchall()
 
-    queued, result, completed_at, processing = row
+
+def deployment_page(row: DeploymentTaskRow) -> RunDeploymentEvidence:
+    _, _, queued, result, completed_at, processing = row
     try:
         request = IncidentDeploymentRead.model_validate(queued)
         outcome = result["outcome"] if result is not None else ("processing" if processing else "queued")
@@ -87,6 +94,13 @@ def _latest_page(
         )
     except (KeyError, TypeError, ValueError):
         raise approval_error(503, "The stored deployment evidence is unavailable.") from None
+
+
+def _latest_page(
+    cursor: Cursor, scope: RunScope, sources: DeploymentSources, *, incident_id: str | None = None,
+) -> RunDeploymentEvidence | None:
+    rows = deployment_tasks(cursor, scope, sources, incident_id=incident_id)
+    return deployment_page(rows[0]) if rows else None
 
 
 def create_run_deployment_router(dsn: str, sources: DeploymentSources) -> APIRouter:

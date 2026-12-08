@@ -41,6 +41,8 @@ Open the localhost address printed by the launcher. Select **Sign in to view ass
 
 The launcher starts a disposable PostgreSQL instance, a local sign-in provider, the dashboard, and a rollback worker. It runs with synthetic data and needs no cloud credentials. Press Ctrl+C to stop the services and discard the demo state. Start it again for fresh assignments.
 
+For proposals linked to the release ledger, the API checks the exact source record and both releases before it commits approval and queues work. If evidence is missing or differs from the proposal, the reviewer can reject the change or refresh the review after the ledger is restored.
+
 ### Read deployment evidence from the local service
 
 With Python 3.14, run these commands from the repository root in one terminal.

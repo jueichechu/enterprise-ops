@@ -144,6 +144,7 @@ class ApprovalApiTest(unittest.TestCase):
 
         response = client.get(path, headers=headers)
         self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(client.get(self.path, headers=headers).json()["release_evidence_blocked"])
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json()["proposal_fingerprint"], fingerprint)
         record = response.json()["evidence"]
@@ -162,6 +163,42 @@ class ApprovalApiTest(unittest.TestCase):
         self.assertEqual(mismatched.status_code, 503)
         self.assertEqual(mismatched.headers["cache-control"], "no-store")
         self.assertNotIn("v2.7.9", mismatched.text)
+        decision_path = self.path + "/decision"
+        body = {"version": proposal.version, "fingerprint": fingerprint, "decision": "approved"}
+        self.assertEqual(client.post(decision_path, headers=headers, json=body).status_code, 412)
+        view = client.get(self.path, headers=headers).json()
+        self.assertTrue(view["can_decide"])
+        self.assertTrue(view["release_evidence_blocked"])
+        self.assertIsNone(view["decision"])
+        evidence_db.unlink()
+        self.assertEqual(client.post(decision_path, headers=headers, json=body).status_code, 412)
+        with self.database.connect(ADMIN) as admin:
+            task = admin.execute("SELECT task_id FROM enterpriseops_workflow.accepted_tasks WHERE run_id = %s",
+                                 (self.scope.run_id,)).fetchone()
+        self.assertIsNone(task)
+
+        seed(evidence_db)
+        approved = client.post(decision_path, headers=headers, json=body)
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(self.database.dispatch_count(UUID(approved.json()["task_id"])), 1)
+        evidence_db.unlink()
+        self.assertEqual(client.post(decision_path, headers=headers, json=body).json(), approved.json())
+
+    def test_inconsistent_release_reference_blocks_approval_and_allows_rejection(self):
+        proposal = self.proposal.model_copy(update={
+            "version": 2, "evidence_refs": ("deployment-INC-1042", "deployment-records/contoso-retail/checkout-api@v2.8.1"),
+        })
+        with self.database.connect(SIMULATOR) as connection:
+            fingerprint = publish_rollback(connection, self.scope, self.proposer, proposal)
+        headers = self.credentials()
+        body = {"version": proposal.version, "fingerprint": fingerprint, "decision": "approved"}
+        path = self.path + "/decision"
+        denied = self.client.post(path, headers=headers, json=body)
+        self.assertEqual(denied.status_code, 412)
+        self.assertEqual(denied.headers["cache-control"], "no-store")
+        rejected = self.client.post(path, headers=headers, json=body | {"decision": "rejected"})
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertIsNone(rejected.json()["task_id"])
 
     def test_deployment_evidence_respects_run_session_and_current_source(self):
         source = GitHubSource("fixture-owner/demo", "synthetic")

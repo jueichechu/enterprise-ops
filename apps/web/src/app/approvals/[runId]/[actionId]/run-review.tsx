@@ -26,6 +26,7 @@ const messages: Record<string, string> = {
   evidence_conflict: "A collection is already queued or the request changed. Refresh to see the current evidence.",
   evidence_missing: "This proposal has no configured GitHub deployment source.",
   evidence_unavailable: "The collection request could not be confirmed. Refresh to check its status.",
+  release_evidence: "Approval requires matching release evidence. Refresh status after the ledger is restored.",
 };
 
 const deadlineFormat = new Intl.DateTimeFormat("en-US", {
@@ -93,12 +94,13 @@ export async function RunReview({ params, searchParams, mode = "approval" }: Run
       activity={timeline} unavailable={!evidence?.ok} path={path} notice={notice} runId={runId} actionId={actionId} />;
   }
   const canSignIn = !result.ok && result.reason === "session" && Boolean(reviewSignIn());
+  const evidenceNoticeShownInPanel = result.ok && result.value.release_evidence_blocked && notice === messages.release_evidence;
 
   return (
     <div className="standard-page run-approval">
       <Link href="/approvals">Approvals</Link>
       <h1 className="page-title">{investigation ? "Run investigation" : "Run approval"}</h1>
-      {notice && <p role="alert">{notice}</p>}
+      {notice && !evidenceNoticeShownInPanel && <p role="alert">{notice}</p>}
       {!result.ok ? (
         <section className="panel run-approval-access">
           {result.reason === "session" ? (
@@ -370,12 +372,18 @@ function ReviewPanel({ view, path, runId, actionId }: {
         {!view.decision && (expired ? <p>This proposal has expired.</p> : (
           view.can_decide ? (
             <form action={decideRunApproval.bind(null, runId, actionId, proposal.version, view.fingerprint)}>
-              <label className="review-checkbox">
-                <input type="checkbox" name="reviewed" required />
-                <span>I reviewed the evidence and this simulated change.</span>
-              </label>
+              {view.release_evidence_blocked ? <p role="status" id="release-approval-status">{messages.release_evidence}</p> : (
+                <label className="review-checkbox">
+                  <input type="checkbox" name="reviewed" required />
+                  <span>I reviewed the evidence and this simulated change.</span>
+                </label>
+              )}
               <div className="inline-actions">
-                <button className="button primary" name="decision" value="approved" type="submit">Approve simulated rollback</button>
+                <button className="button primary" name="decision" value="approved" type="submit"
+                  disabled={view.release_evidence_blocked}
+                  aria-describedby={view.release_evidence_blocked ? "release-approval-status" : undefined}>
+                  Approve simulated rollback
+                </button>
                 <button className="button secondary" name="decision" value="rejected" type="submit" formNoValidate>Reject change</button>
               </div>
             </form>

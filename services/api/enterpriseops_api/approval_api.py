@@ -81,11 +81,16 @@ class ProposalView(BaseModel):
     delivery: DeliveryView | None
     deployment_incident_id: str | None = None
     incident_id: str | None = None
+    release_evidence_blocked: bool = False
 
 
 class ProposalReleaseEvidence(BaseModel):
     proposal_fingerprint: Fingerprint
     evidence: DeploymentEvidence
+
+
+class ReleaseEvidenceUnavailable(ValueError):
+    """The proposed rollback's linked release record could not be validated."""
 
 
 @dataclass(frozen=True)
@@ -189,6 +194,25 @@ def deployment_incident_ids(evidence_refs: Iterable[str]) -> set[str]:
             if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
 
 
+def _read_bound_release(database: Path, scope: RunScope, proposal: RollbackProposal) -> DeploymentEvidence | None:
+    references = {ref for ref in proposal.evidence_refs if ref.startswith("deployment-records/")}
+    if not references:
+        return None
+    reference = deployment_record_id(scope.tenant_id, proposal.service_id, proposal.expected_release)
+    incidents = deployment_incident_ids(proposal.evidence_refs)
+    if references != {reference} or len(incidents) != 1:
+        raise ReleaseEvidenceUnavailable("The release evidence reference does not match the proposal.")
+    try:
+        evidence = read_deployment(database, scope.tenant_id, next(iter(incidents)))
+    except (sqlite3.Error, ValueError):
+        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.") from None
+    if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
+        reference, proposal.expected_release, proposal.rollback_release,
+    ):
+        raise ReleaseEvidenceUnavailable("The release evidence does not match the proposal.")
+    return evidence
+
+
 def _deployment_request(view: ProposalView, sources: DeploymentSources) -> IncidentDeploymentRead | None:
     eligible = [(incident, sources[(view.tenant_id, view.environment, incident)])
                 for incident in deployment_incident_ids(view.proposal.evidence_refs)
@@ -216,6 +240,11 @@ def create_approval_router(
             view.incident_id = next(iter(incidents)) if len(incidents) == 1 else None
             collection = _deployment_request(view, sources)
             view.deployment_incident_id = collection.incident_id if collection is not None else None
+            if view.can_decide and view.decision is None:
+                try:
+                    _read_bound_release(evidence_database, session.scope, view.proposal)
+                except ReleaseEvidenceUnavailable:
+                    view.release_evidence_blocked = True
         response.headers["Cache-Control"] = "no-store"
         return view
 
@@ -226,22 +255,11 @@ def create_approval_router(
         response.headers["Cache-Control"] = "no-store"
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
-            proposal, tenant = view.proposal, session.scope.tenant_id
-            reference = deployment_record_id(tenant, proposal.service_id, proposal.expected_release)
-            if reference not in proposal.evidence_refs:
-                return None
-            incidents = deployment_incident_ids(proposal.evidence_refs)
-            if len(incidents) != 1:
-                raise approval_error(503, "The proposal release evidence has no unique incident.")
             try:
-                evidence = read_deployment(evidence_database, tenant, next(iter(incidents)))
-            except (sqlite3.Error, ValueError):
-                raise approval_error(503, "The proposal release evidence is unavailable.") from None
-            if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
-                reference, proposal.expected_release, proposal.rollback_release,
-            ):
-                raise approval_error(503, "The release evidence does not match the proposal.")
-            return ProposalReleaseEvidence(proposal_fingerprint=view.fingerprint, evidence=evidence)
+                evidence = _read_bound_release(evidence_database, session.scope, view.proposal)
+            except ReleaseEvidenceUnavailable as error:
+                raise approval_error(503, str(error)) from None
+            return ProposalReleaseEvidence(proposal_fingerprint=view.fingerprint, evidence=evidence) if evidence else None
 
     @router.post("/deployment-evidence", operation_id="queueRunDeploymentEvidence", status_code=202)
     def collect_evidence(
@@ -303,9 +321,18 @@ def create_approval_router(
 
             task_id = None
             if body.decision == "approved":
+                # The proposal lock held by record_rollback_decision also serializes delivery recovery.
+                existing = None if created else _proposal_view(cursor, session, action_id).decision
+                task_id = existing.task_id if existing is not None else None
                 cursor.execute("SELECT %s > statement_timestamp()", (view.proposal.expires_at,))
                 active, = cursor.fetchone()
                 if revoked_at is None and (created or active):
+                    if task_id is None:
+                        try:
+                            _read_bound_release(evidence_database, session.scope, view.proposal)
+                        except ReleaseEvidenceUnavailable as error:
+                            # A raised error rolls back the decision and any work in this transaction.
+                            raise approval_error(412, str(error)) from None
                     delivery = RollbackDelivery(
                         schema_version=1, kind="execute_approved_rollback",
                         proposal=view.proposal, fingerprint=view.fingerprint,
@@ -317,10 +344,6 @@ def create_approval_router(
                     except OperationConflict:
                         raise approval_error(409, "The rollback operation ID is already in use.") from None
                     task_id = task.task_id
-                else:
-                    existing = _proposal_view(cursor, session, action_id).decision
-                    if existing is not None:
-                        task_id = existing.task_id
         response.headers["Cache-Control"] = "no-store"
         return RecordedDecision(
             decision=body.decision, decided_at=decided_at, revoked_at=revoked_at, task_id=task_id,

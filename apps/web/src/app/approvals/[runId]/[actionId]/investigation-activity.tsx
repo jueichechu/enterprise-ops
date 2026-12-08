@@ -1,5 +1,26 @@
 import { IconCircleCheckFilled, IconClock, IconX } from "@tabler/icons-react";
-import type { InvestigationActivity } from "@/lib/run-approvals";
+import type { InvestigationActivity, ReleaseEvidenceFailure } from "@/lib/run-approvals";
+
+const evidenceBlockMessages = {
+  release_evidence_unavailable: {
+    summary: "The linked release evidence was unavailable at execution.",
+    recovery: "Restore the release ledger, then ask the proposer for a new rollback proposal to review.",
+  },
+  release_evidence_mismatch: {
+    summary: "The linked release evidence differed from the proposal at execution.",
+    recovery: "Reconcile the ledger with the deployed release, then ask the proposer for a new rollback proposal to review.",
+  },
+} satisfies Record<ReleaseEvidenceFailure, { summary: string; recovery: string }>;
+
+export function ReleaseEvidenceBlockDetails({ reason }: { reason: ReleaseEvidenceFailure }) {
+  const { summary, recovery } = evidenceBlockMessages[reason];
+  return (
+    <>
+      <p>{summary}</p>
+      <p className="muted">{recovery}</p>
+    </>
+  );
+}
 
 const titles = {
   collection_requested: "GitHub collection queued",
@@ -34,6 +55,8 @@ export function InvestigationTimeline({ activity }: { activity: InvestigationAct
               const Marker = verified ? IconCircleCheckFilled : failed || event.kind === "rejected" ? IconX : IconClock;
               const context = "page" in event ? `Page ${event.page}` :
                 `Proposal v${event.version} · ${event.release}`;
+              const evidenceBlock = event.kind === "rollback_blocked" && event.reason_code
+                ? evidenceBlockMessages[event.reason_code] : null;
               return (
                 <li key={event.id} className="activity-row">
                   <Marker className={verified ? "success-text" : failed ? "danger-text" : undefined}
@@ -44,6 +67,7 @@ export function InvestigationTimeline({ activity }: { activity: InvestigationAct
                       <time dateTime={event.occurred_at}>{timestamp.format(new Date(event.occurred_at))} UTC</time>
                       <span aria-hidden="true"> · </span>{context}
                     </span>
+                    {evidenceBlock && <span className="activity-detail">{evidenceBlock.summary}</span>}
                   </span>
                 </li>
               );

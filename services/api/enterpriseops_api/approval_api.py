@@ -17,9 +17,11 @@ import psycopg
 from psycopg import Cursor
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .deployments import ReleaseEvidenceUnavailable, deployment_incident_ids, read_bound_release
+from .deployments import (
+    LEGACY_RELEASE_EVIDENCE_REASONS, ReleaseEvidenceFailure, ReleaseEvidenceUnavailable, deployment_incident_ids, read_bound_release,
+)
 from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
 from .models import DeploymentEvidence
 from .simulator import (
@@ -68,6 +70,20 @@ class VerificationView(BaseModel):
 class DeliveryView(BaseModel):
     outcome: Literal["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]
     verification: VerificationView | None = None
+    reason_code: ReleaseEvidenceFailure | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="before")
+    @classmethod
+    def project_block_reason(cls, result):
+        if not isinstance(result, dict):
+            return result
+        code = None
+        if result.get("outcome") == "blocked":
+            code = result.get("reason_code")
+            legacy = result.get("reason")
+            if code is None and isinstance(legacy, str):
+                code = LEGACY_RELEASE_EVIDENCE_REASONS.get(legacy)
+        return result | {"reason_code": code if code in ("release_evidence_unavailable", "release_evidence_mismatch") else None}
 
 
 class ProposalView(BaseModel):

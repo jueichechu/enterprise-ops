@@ -8,6 +8,7 @@ from psycopg import Cursor
 from pydantic import AwareDatetime, BaseModel, Field, PositiveInt, ValidationError
 
 from .approval_api import Credential, DeliveryView, ProposalView, _deployment_request, _proposal_view, _session, approval_error
+from .deployments import ReleaseEvidenceFailure
 from .incident_deployments import DeploymentSources
 from .run_deployment_evidence import deployment_page, deployment_tasks
 from .workflow_intake import RunScope
@@ -29,6 +30,7 @@ class RollbackEvent(ActivityEvent):
                   "rollback_invalid", "recovery_verified", "recovery_failed"]
     version: PositiveInt
     release: str
+    reason_code: ReleaseEvidenceFailure | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 InvestigationEvent = CollectionEvent | RollbackEvent
@@ -103,7 +105,7 @@ def _rollback_events(cursor: Cursor, scope: RunScope, view: ProposalView) -> lis
         elif delivery.outcome in ("blocked", "invalid_request"):
             finished = "rollback_blocked" if delivery.outcome == "blocked" else "rollback_invalid"
             events.append(RollbackEvent(id="execution_failed", occurred_at=completed_at, kind=finished,
-                                        version=version, release=release))
+                                        version=version, release=release, reason_code=delivery.reason_code))
     return events
 
 

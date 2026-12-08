@@ -189,10 +189,29 @@ class ApprovalApiTest(unittest.TestCase):
             store.execute("UPDATE deployments SET payload = json_set(payload, '$.detail.deployedRelease', 'v2.8.2') "
                           "WHERE customer_id = 'northstar-commerce' AND incident_id = 'INC-1042'")
         blocked = self.process(task_id, evidence_db)
-        self.assertEqual(blocked.result, {"outcome": "blocked", "reason": "The release evidence does not match the proposal."})
+        self.assertEqual(blocked.result, {
+            "outcome": "blocked",
+            "reason": "The release evidence does not match the proposal.",
+            "reason_code": "release_evidence_mismatch",
+        })
         self.assertEqual(self.target(), ("v2.8.1", 1, 0))
         seed(evidence_db)
         self.assertEqual(self.process(task_id, evidence_db), blocked)
+
+        def assert_block_projection():
+            self.assertEqual(client.get(self.path, headers=headers).json()["delivery"], {
+                "outcome": "blocked", "verification": None, "reason_code": "release_evidence_mismatch",
+            })
+            events = client.get(self.path + "/activity", headers=headers).json()["events"]
+            self.assertEqual([event["kind"] for event in events], ["approved", "rollback_blocked"])
+            self.assertEqual(events[-1]["reason_code"], "release_evidence_mismatch")
+            self.assertNotIn("reason", events[-1])
+
+        assert_block_projection()
+        with self.database.connect(ADMIN) as admin:
+            admin.execute("UPDATE enterpriseops_workflow.dispatch_outbox SET result = result - 'reason_code' WHERE task_id = %s",
+                          (task_id,))
+        assert_block_projection()
 
     def test_inconsistent_release_reference_blocks_approval_and_allows_rejection(self):
         proposal = self.proposal.model_copy(update={
@@ -432,6 +451,7 @@ class ApprovalApiTest(unittest.TestCase):
         activity = self.client.get(self.path + "/activity", headers=self.credentials())
         self.assertEqual([event["kind"] for event in activity.json()["events"]],
                          ["approved", "approval_revoked", "rollback_blocked"])
+        self.assertNotIn("reason_code", activity.json()["events"][-1])
 
     def test_worker_records_unhealthy_verification_separately_from_execution(self):
         task_id = self.approve()

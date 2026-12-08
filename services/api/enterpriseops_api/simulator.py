@@ -13,12 +13,16 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from .deployments import ReleaseEvidenceUnavailable, read_bound_release
+from .deployments import ReleaseEvidenceFailure, ReleaseEvidenceUnavailable, read_bound_release
 from .workflow_intake import RunScope, TaskLease, require_current_lease, scoped_transaction
 
 
 class RollbackRejected(ValueError):
     """The current scope, decision, or simulator state does not permit the operation."""
+
+    def __init__(self, message: str, *, reason_code: ReleaseEvidenceFailure | None = None):
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 class RollbackForbidden(RollbackRejected):
@@ -277,7 +281,7 @@ def _execute_rollback(
     try:
         read_bound_release(evidence_database, scope.tenant_id, proposal)
     except ReleaseEvidenceUnavailable as error:
-        raise RollbackRejected(str(error)) from None
+        raise RollbackRejected(str(error), reason_code=error.reason_code) from None
     cursor.execute(
         """UPDATE enterpriseops_workflow.simulator_deployments
               SET release = rollback_release, revision = revision + 1, healthy = rollback_healthy

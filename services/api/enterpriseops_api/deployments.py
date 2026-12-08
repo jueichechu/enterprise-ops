@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
-from typing import TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 
 from .models import DeploymentEvidence
 
@@ -15,9 +15,23 @@ if TYPE_CHECKING:
 
 DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / ".data" / "evidence.sqlite3"
 
+ReleaseEvidenceFailure = Literal["release_evidence_unavailable", "release_evidence_mismatch"]
+LEDGER_UNAVAILABLE = "The proposal release evidence is unavailable."
+REFERENCE_MISMATCH = "The release evidence reference does not match the proposal."
+RECORD_MISMATCH = "The release evidence does not match the proposal."
+LEGACY_RELEASE_EVIDENCE_REASONS: dict[str, ReleaseEvidenceFailure] = {
+    LEDGER_UNAVAILABLE: "release_evidence_unavailable",
+    REFERENCE_MISMATCH: "release_evidence_mismatch",
+    RECORD_MISMATCH: "release_evidence_mismatch",
+}
+
 
 class ReleaseEvidenceUnavailable(ValueError):
     """The proposed rollback's linked release record could not be validated."""
+
+    def __init__(self, message: str, *, reason_code: ReleaseEvidenceFailure = "release_evidence_mismatch"):
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 def deployment_record_id(customer_id: str, service_id: str, deployed_release: str) -> str:
@@ -55,15 +69,17 @@ def read_bound_release(database: Path | None, tenant_id: str, proposal: Rollback
     reference = deployment_record_id(tenant_id, proposal.service_id, proposal.expected_release)
     incidents = deployment_incident_ids(proposal.evidence_refs)
     if references != {reference} or len(incidents) != 1:
-        raise ReleaseEvidenceUnavailable("The release evidence reference does not match the proposal.")
+        raise ReleaseEvidenceUnavailable(REFERENCE_MISMATCH)
     if database is None:
-        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.")
+        raise ReleaseEvidenceUnavailable(LEDGER_UNAVAILABLE, reason_code="release_evidence_unavailable")
     try:
         evidence = read_deployment(database, tenant_id, next(iter(incidents)))
     except (OSError, sqlite3.Error, ValueError):
-        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.") from None
-    if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
+        raise ReleaseEvidenceUnavailable(LEDGER_UNAVAILABLE, reason_code="release_evidence_unavailable") from None
+    if evidence is None:
+        raise ReleaseEvidenceUnavailable(LEDGER_UNAVAILABLE, reason_code="release_evidence_unavailable")
+    if (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
         reference, proposal.expected_release, proposal.rollback_release,
     ):
-        raise ReleaseEvidenceUnavailable("The release evidence does not match the proposal.")
+        raise ReleaseEvidenceUnavailable(RECORD_MISMATCH)
     return evidence

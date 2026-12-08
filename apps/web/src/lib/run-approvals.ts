@@ -18,6 +18,9 @@ const decisionSchema = z.object({
   task_id: uuid.nullable(),
 });
 
+const releaseEvidenceFailure = z.enum(["release_evidence_unavailable", "release_evidence_mismatch"]);
+export type ReleaseEvidenceFailure = z.infer<typeof releaseEvidenceFailure>;
+
 const proposalSchema = z.object({
   tenant_id: z.string(),
   environment: z.string(),
@@ -39,6 +42,7 @@ const proposalSchema = z.object({
   decision: decisionSchema.nullable(),
   delivery: z.object({
     outcome: z.enum(["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]),
+    reason_code: releaseEvidenceFailure.optional(),
     verification: z.object({
       observed_release: z.string(),
       observed_revision: z.number().int().positive(),
@@ -157,6 +161,7 @@ const investigationActivity = z.object({
         "rollback_invalid", "recovery_verified", "recovery_failed"]),
       version: z.number().int().positive(),
       release: z.string(),
+      reason_code: releaseEvidenceFailure.optional(),
     }),
   ])).max(24),
 });

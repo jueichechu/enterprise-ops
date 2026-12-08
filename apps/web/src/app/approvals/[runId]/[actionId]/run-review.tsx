@@ -11,7 +11,7 @@ import {
   readProposalReleaseEvidence, readRunDeploymentEvidence, type InvestigationActivity, type ProposalView, type RunDeploymentEvidence,
 } from "@/lib/run-approvals";
 import { collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
-import { InvestigationTimeline } from "./investigation-activity";
+import { InvestigationTimeline, ReleaseEvidenceBlockDetails } from "./investigation-activity";
 
 const messages: Record<string, string> = {
   session: "This session is invalid or expired. Enter a current review token.",
@@ -37,6 +37,7 @@ function RunStatus({ view, expired }: { view: ProposalView; expired: boolean }) 
   const outcome = view.delivery?.outcome;
   if (outcome === "verified") return <StatusLabel status="verified" />;
   if (outcome === "verification_failed") return <StatusLabel status="verification_failed" />;
+  if (outcome === "blocked" && view.delivery?.reason_code) return <span className="pill danger">Rollback blocked</span>;
   if (outcome === "blocked" || outcome === "invalid_request") return <StatusLabel status="execution_failed" />;
   if (view.decision?.decision === "rejected") return <StatusLabel status="rejected" />;
   if (view.decision?.revoked_at) return <span className="pill neutral">Approval revoked</span>;
@@ -166,6 +167,7 @@ function RunActivity({ view, activity, runId, path }: {
           <RunStatus view={view} expired={Date.parse(proposal.expires_at) <= Date.now()} />
         </div>
         <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
+        {delivery?.outcome === "blocked" && delivery.reason_code && <ReleaseEvidenceBlockDetails reason={delivery.reason_code} />}
         {delivery?.verification && <VerificationDetails verification={delivery.verification} />}
         <div className="inline-actions">
           <Link href={`${path}/investigation`} className="button primary">Open investigation</Link>
@@ -218,7 +220,8 @@ function RunInvestigation({ view, evidence, activity, unavailable, releaseEviden
         </section>
         <section className="verification">
           <h2>Verification</h2>
-          {delivery?.verification ? <VerificationDetails verification={delivery.verification} /> : (
+          {delivery?.outcome === "blocked" && delivery.reason_code ? <ReleaseEvidenceBlockDetails reason={delivery.reason_code} /> :
+            delivery?.verification ? <VerificationDetails verification={delivery.verification} /> : (
             <p className="muted">{delivery?.outcome === "blocked" || delivery?.outcome === "invalid_request"
               ? "Execution could not complete." : "Verification follows simulated execution."}</p>
           )}
@@ -363,6 +366,7 @@ function ReviewPanel({ view, path, runId, actionId }: {
         </ul>
       </div>
       <div>
+        {delivery?.outcome === "blocked" && delivery.reason_code && <ReleaseEvidenceBlockDetails reason={delivery.reason_code} />}
         {verification && (
           <>
             <h3>Verification</h3>

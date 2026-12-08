@@ -82,7 +82,10 @@ def _process_rollback(
     except ValidationError:
         return {"outcome": "invalid_request"}
     except RollbackRejected as error:
-        return {"outcome": "blocked", "reason": str(error)}
+        blocked = {"outcome": "blocked", "reason": str(error)}
+        if error.reason_code is not None:
+            blocked["reason_code"] = error.reason_code
+        return blocked
 
     verification = verify_rollback(connection, scope, verifier_id, proposal)
     if verification is None:

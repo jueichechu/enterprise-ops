@@ -29,7 +29,8 @@ GRANT EXECUTE ON FUNCTION
 GRANT SELECT ON enterpriseops_workflow.accepted_tasks, enterpriseops_workflow.dispatch_outbox,
     enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.rollback_receipts,
     enterpriseops_workflow.simulator_deployments TO demo_worker;
-GRANT SELECT (tenant_id, environment, run_id, action_id, proposal) ON enterpriseops_workflow.rollback_proposals TO demo_worker;
+GRANT SELECT (tenant_id, environment, run_id, action_id, version, proposal)
+    ON enterpriseops_workflow.rollback_proposals TO demo_worker;
 GRANT UPDATE (lease_version, lease_expires_at, completed_at, result)
     ON enterpriseops_workflow.dispatch_outbox TO demo_worker;
 GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO demo_worker;

@@ -1,7 +1,7 @@
 """Start a disposable local dashboard with two assigned synthetic investigations."""
 
 import argparse
-from contextlib import contextmanager, ExitStack, suppress
+from contextlib import closing, contextmanager, ExitStack, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import os
@@ -10,6 +10,7 @@ from shlex import quote
 from shutil import which
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -44,9 +45,10 @@ class Scenario:
     previous_release: str
 
 
+CONTOSO = Scenario("contoso-retail", "Contoso Retail", "INC-2031", "retail-checkout", "v3.4.2", "v3.4.1")
 SCENARIOS = (
     Scenario("northstar-commerce", "Northstar Commerce", "INC-1042", "checkout-api", "v2.8.1", "v2.8.0"),
-    Scenario("contoso-retail", "Contoso Retail", "INC-2031", "retail-checkout", "v3.4.2", "v3.4.1"),
+    CONTOSO,
 )
 
 
@@ -144,11 +146,32 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
     return DemoRun(scope, proposal.action_id, executor, verifier), proposer, proposal
 
 
-def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path) -> None:
+@contextmanager
+def temporary_contoso_ledger_mismatch(evidence: Path):
+    key = (CONTOSO.tenant, CONTOSO.incident)
+    with closing(sqlite3.connect(evidence.resolve().as_uri() + "?mode=rw", uri=True)) as ledger:
+        original = ledger.execute("SELECT payload FROM deployments WHERE customer_id = ? AND incident_id = ?", key).fetchone()
+        if original is None:
+            raise RuntimeError("The Contoso demo ledger record is missing.")
+        with ledger:
+            ledger.execute(
+                """UPDATE deployments SET payload = json_set(payload, '$.detail.previousRelease', ?)
+                    WHERE customer_id = ? AND incident_id = ?""",
+                (CONTOSO.previous_release + "-demo-mismatch", *key),
+            )
+        try:
+            yield
+        finally:
+            with ledger:
+                ledger.execute("UPDATE deployments SET payload = ? WHERE customer_id = ? AND incident_id = ?",
+                               (original[0], *key))
+
+
+def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demonstrate_evidence_block: bool = False) -> None:
     for run in runs:
         with scoped_transaction(worker, run.scope):
             queued = worker.execute(
-                """SELECT task.task_id
+                """SELECT task.task_id, proposal.version
                      FROM enterpriseops_workflow.accepted_tasks AS task
                      JOIN enterpriseops_workflow.dispatch_outbox AS delivery
                        USING (tenant_id, environment, run_id, task_id)
@@ -159,9 +182,16 @@ def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path) -> None:
                       AND delivery.completed_at IS NULL AND task.request->>'kind' = 'execute_approved_rollback'""",
                 (*run.scope.key, run.action_id),
             ).fetchone()
-        if queued:
-            process_delivery(worker, run.scope, queued[0], evidence,
-                             rollback_executor=run.executor, rollback_verifier=run.verifier)
+        if queued is None:
+            continue
+        task_id, version = queued
+        demonstrate = demonstrate_evidence_block and run.scope.tenant_id == CONTOSO.tenant and version == 1
+        with temporary_contoso_ledger_mismatch(evidence) if demonstrate else nullcontext():
+            result = process_delivery(worker, run.scope, task_id, evidence,
+                                      rollback_executor=run.executor, rollback_verifier=run.verifier)
+        if demonstrate and result is not None and result.result.get("reason_code") == "release_evidence_mismatch":
+            print("Contoso rollback blocked and its demo ledger restored. Sign in as Contoso Retail proposer to publish a replacement.",
+                  flush=True)
 
 
 def free_port(requested: int = 0) -> int:
@@ -200,6 +230,8 @@ def serve(command: list[str], cwd: Path, env: dict[str, str], ready_url: str, st
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="dashboard port (default: choose an available port)")
+    parser.add_argument("--scenario", choices=("standard", "release-evidence-block"), default="standard",
+                        help="demonstrate a release ledger mismatch before Contoso's first rollback")
     args = parser.parse_args()
     if os.name != "posix" or os.geteuid() == 0 or not all(which(command) for command in ("initdb", "pg_ctl", "node")):
         parser.error("Use a non-root Unix account with PostgreSQL server tools and Node.js on PATH.")
@@ -248,15 +280,18 @@ def main():
         ))
         worker = stack.enter_context(psycopg.connect(dsn("demo_worker")))
         print(f"Open {origin}/incidents and sign in as a fictional reviewer.", flush=True)
+        demonstrate_evidence_block = args.scenario == "release-evidence-block"
+        if demonstrate_evidence_block:
+            print("Approve Contoso Retail's first rollback, then refresh its run activity to see the evidence block.", flush=True)
         print("Ctrl+C stops the demo and discards its local state.", flush=True)
         while not stop.wait(0.5):
             if api.poll() is not None or web.poll() is not None:
                 raise RuntimeError("A demo server stopped unexpectedly.")
-            run_pending_rollbacks(worker, runs, evidence)
+            run_pending_rollbacks(worker, runs, evidence, demonstrate_evidence_block=demonstrate_evidence_block)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, psycopg.Error, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"Demo stopped: {error}")

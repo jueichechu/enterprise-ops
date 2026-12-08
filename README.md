@@ -49,6 +49,19 @@ After correcting the ledger, sign in as the assigned proposer and select **Publi
 
 For an existing deployment, apply [migration 0009](services/api/migrations/0009_replacement_target.sql) and set `ENTERPRISEOPS_PROPOSALS_DSN` on the API to a separate proposer role. Use the `demo_proposer` grants in the [local permission setup](services/api/enterpriseops_demo/grants.sql) as a reference and assign `propose` permission to the intended principal for that run.
 
+#### Demonstrate a blocked rollback and recovery
+
+From `services/api`, start the signed-in demo in this mode.
+
+```bash
+.venv/bin/python -m enterpriseops_demo --scenario release-evidence-block
+```
+
+1. Sign in as **Contoso Retail**, open its assigned investigation, and approve the first simulated rollback.
+2. Open the run activity and refresh to see **Rollback delivery blocked**. The launcher changed the disposable Contoso ledger just before the worker checked it and restored the record after the check.
+3. Return to **Incidents**, select **End assignment session**, then sign in as **Contoso Retail proposer**. Open the rollback review and select **Publish replacement proposal**.
+4. Switch back to **Contoso Retail** through the same assignment sign-in. Approve the replacement, then open and refresh **Run activity** to see the original block and verified recovery together.
+
 ### Read deployment evidence from the local service
 
 With Python 3.14, run these commands from the repository root in one terminal.

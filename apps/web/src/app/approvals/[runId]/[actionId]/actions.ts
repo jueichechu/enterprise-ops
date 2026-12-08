@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import {
   approvalCookie, approvalCookieOptions, approvalPath, approvalToken, decisionInput, readRunApproval,
-  requestRunDeploymentCollection, submitRunDecision,
+  proposalMatch, publishRunReplacement, requestRunDeploymentCollection, submitRunDecision,
 } from "@/lib/run-approvals";
 import { reviewFlowCookie, reviewFlowCookieOptions, reviewSignIn, startReviewSignIn } from "@/lib/review-sign-in";
 
@@ -52,6 +52,21 @@ export async function decideRunApproval(
     redirect(path + "?notice=" + outcome.reason);
   }
   redirect(path);
+}
+
+export async function replaceRunProposal(runId: string, actionId: string, version: number, fingerprint: string) {
+  const path = await actionPath(runId, actionId);
+  const match = proposalMatch.safeParse({ version, fingerprint });
+  if (!match.success) redirect(path + "?notice=request");
+  const jar = await cookies();
+  const outcome = await publishRunReplacement(runId, actionId, jar.get(approvalCookie)?.value, match.data);
+  if (!outcome.ok) {
+    if (outcome.reason === "session") jar.set(approvalCookie, "", { ...approvalCookieOptions(runId), maxAge: 0 });
+    const notice = outcome.reason === "release_evidence" ? "replacement_evidence" :
+      outcome.reason === "forbidden" ? "proposer_required" : outcome.reason;
+    redirect(path + "?notice=" + notice);
+  }
+  redirect(path + "?notice=replacement_published");
 }
 
 export async function disconnectRunApproval(runId: string, actionId: string) {

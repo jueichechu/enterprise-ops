@@ -45,6 +45,10 @@ For proposals linked to the release ledger, the API checks the exact source reco
 
 The worker checks the linked evidence again immediately before it applies the rollback. The run outcome and activity show whether the worker blocked execution because the evidence was unavailable or differed from the proposal. The outcome explains how to resolve the evidence issue and request a new proposal for review. A worker recovering an already applied rollback uses the saved receipt. When running the API and worker separately, configure the release ledger on each with `ENTERPRISEOPS_EVIDENCE_DB`. The one-shot worker also accepts `--evidence-db`.
 
+After correcting the ledger, sign in as the assigned proposer and select **Publish replacement proposal** from the blocked rollback review. The replacement uses the current simulator revision and matching release pair, receives a new operation ID, and waits for a fresh approval. Reviewers can open it from the same investigation. The replacement expires after 30 minutes.
+
+For an existing deployment, apply [migration 0009](services/api/migrations/0009_replacement_target.sql) and set `ENTERPRISEOPS_PROPOSALS_DSN` on the API to a separate proposer role. Use the `demo_proposer` grants in the [local permission setup](services/api/enterpriseops_demo/grants.sql) as a reference and assign `propose` permission to the intended principal for that run.
+
 ### Read deployment evidence from the local service
 
 With Python 3.14, run these commands from the repository root in one terminal.

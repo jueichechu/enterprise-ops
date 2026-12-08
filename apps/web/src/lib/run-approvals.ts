@@ -5,9 +5,11 @@ import { deploymentSchema } from "./deployment-evidence";
 
 const uuid = z.uuid();
 export const approvalToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-export const decisionInput = z.object({
+export const proposalMatch = z.object({
   version: z.number().int().positive(),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export const decisionInput = proposalMatch.extend({
   decision: z.enum(["approved", "rejected"]),
 });
 
@@ -26,6 +28,7 @@ const proposalSchema = z.object({
   environment: z.string(),
   fingerprint: decisionInput.shape.fingerprint,
   can_decide: z.boolean(),
+  can_replace: z.boolean().default(false),
   release_evidence_blocked: z.boolean().default(false),
   incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
   deployment_incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
@@ -181,6 +184,11 @@ export function requestRunDeploymentCollection(runId: string, actionId: string, 
   const path = proposalApiPath(runId, actionId);
   return request(path && `${path}/deployment-evidence`, token, z.object({ task_id: uuid }),
     { method: "POST", body: { operation_id: operationId } });
+}
+
+export function publishRunReplacement(runId: string, actionId: string, token: string | undefined, match: z.infer<typeof proposalMatch>) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/replacement`, token, proposalMatch.extend({ operation_id: uuid }), { method: "POST", body: match });
 }
 
 const issuedSession = z.object({ token: approvalToken, expires_at: z.iso.datetime({ offset: true }) });

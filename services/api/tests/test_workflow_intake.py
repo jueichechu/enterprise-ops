@@ -23,6 +23,7 @@ WORKER = "eops_worker"
 DISPATCHER = "eops_dispatcher"
 SIMULATOR = "eops_simulator"
 APPROVAL_API = "eops_approval_api"
+PROPOSAL_API = "eops_proposal_api"
 ROLLBACK_WORKER = "eops_rollback_worker"
 SESSION_ISSUER = "eops_session_issuer"
 POSTGRES_AVAILABLE = os.name == "posix" and os.geteuid() != 0 and shutil.which("initdb") and shutil.which("pg_ctl")
@@ -92,6 +93,7 @@ class TestDatabase:
         with self.connect(ADMIN) as connection:
             connection.execute("CREATE ROLE eops_simulator LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_approval_api LOGIN NOSUPERUSER NOBYPASSRLS")
+            connection.execute("CREATE ROLE eops_proposal_api LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_rollback_worker LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("CREATE ROLE eops_session_issuer LOGIN NOSUPERUSER NOBYPASSRLS")
             connection.execute("SET ROLE eops_migration")
@@ -99,6 +101,7 @@ class TestDatabase:
             connection.execute((MIGRATIONS / "0004_approval_run_sessions.sql").read_text())
             connection.execute((MIGRATIONS / "0005_identity_run_memberships.sql").read_text())
             connection.execute((MIGRATIONS / "0008_investigation_sessions.sql").read_text())
+            connection.execute((MIGRATIONS / "0009_replacement_target.sql").read_text())
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)
@@ -125,6 +128,16 @@ class TestDatabase:
                     ON enterpriseops_workflow.dispatch_outbox TO eops_approval_api;
                 GRANT SELECT (tenant_id, environment, run_id, operation_id, action_id, version, fingerprint, release, executed_at)
                     ON enterpriseops_workflow.rollback_receipts TO eops_approval_api;
+                GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_proposal_api;
+                GRANT EXECUTE ON FUNCTION enterpriseops_workflow.resolve_approval_session(bytea, uuid),
+                    enterpriseops_workflow.lock_simulator_permission(uuid, text), enterpriseops_workflow.lock_rollback_proposal(uuid),
+                    enterpriseops_workflow.lock_replacement_target(uuid) TO eops_proposal_api;
+                GRANT SELECT, INSERT ON enterpriseops_workflow.rollback_proposals TO eops_proposal_api;
+                GRANT UPDATE (version, fingerprint, proposal) ON enterpriseops_workflow.rollback_proposals TO eops_proposal_api;
+                GRANT SELECT ON enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.accepted_tasks TO eops_proposal_api;
+                GRANT SELECT (tenant_id, environment, run_id, task_id, lease_expires_at, completed_at, result)
+                    ON enterpriseops_workflow.dispatch_outbox TO eops_proposal_api;
+                GRANT SELECT (tenant_id, environment, run_id, operation_id) ON enterpriseops_workflow.rollback_receipts TO eops_proposal_api;
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_rollback_worker;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_rollback_proposal(uuid),
                     enterpriseops_workflow.lock_simulator_permission(uuid, text) TO eops_rollback_worker;

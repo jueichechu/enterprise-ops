@@ -116,22 +116,26 @@ def _require_current(current: tuple[int, str] | None, proposal: RollbackProposal
 
 
 def publish_rollback(connection: Connection, scope: RunScope, proposer_id: UUID, proposal: RollbackProposal) -> str:
+    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
+        return record_rollback_proposal(cursor, scope, proposer_id, proposal)
+
+
+def record_rollback_proposal(cursor: Cursor, scope: RunScope, proposer_id: UUID, proposal: RollbackProposal) -> str:
+    _require_permission(cursor, proposer_id, "propose")
     snapshot = _snapshot(scope, proposal)
     fingerprint = _fingerprint(snapshot)
-    with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
-        _require_permission(cursor, proposer_id, "propose")
-        cursor.execute(
-            """INSERT INTO enterpriseops_workflow.rollback_proposals AS current
+    cursor.execute(
+        """INSERT INTO enterpriseops_workflow.rollback_proposals AS current
                        (tenant_id, environment, run_id, action_id, version, fingerprint, proposal)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (tenant_id, environment, run_id, action_id) DO UPDATE
                   SET version = EXCLUDED.version, fingerprint = EXCLUDED.fingerprint, proposal = EXCLUDED.proposal
                 WHERE current.version < EXCLUDED.version
                RETURNING version""",
-            (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot)),
-        )
-        if cursor.fetchone() is None:
-            _require_current(_lock_proposal(cursor, proposal.action_id), proposal, fingerprint)
+        (*scope.key, proposal.action_id, proposal.version, fingerprint, Jsonb(snapshot)),
+    )
+    if cursor.fetchone() is None:
+        _require_current(_lock_proposal(cursor, proposal.action_id), proposal, fingerprint)
     return fingerprint
 
 

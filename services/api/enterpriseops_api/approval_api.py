@@ -3,13 +3,13 @@
 from contextlib import contextmanager
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -20,13 +20,14 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .deployments import (
-    LEGACY_RELEASE_EVIDENCE_REASONS, ReleaseEvidenceFailure, ReleaseEvidenceUnavailable, deployment_incident_ids, read_bound_release,
+    LEGACY_RELEASE_EVIDENCE_REASONS, ReleaseEvidenceFailure, ReleaseEvidenceUnavailable, deployment_incident_ids,
+    deployment_record_id, read_bound_release,
 )
 from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
 from .models import DeploymentEvidence
 from .simulator import (
     Decision, Fingerprint, RollbackDelivery, RollbackForbidden, RollbackProposal, RollbackRejected,
-    Version, record_rollback_decision,
+    Version, record_rollback_decision, record_rollback_proposal,
 )
 from .workflow_intake import OperationConflict, RunScope, bind_run_scope, enqueue_task, workflow_transaction
 
@@ -34,11 +35,14 @@ from .workflow_intake import OperationConflict, RunScope, bind_run_scope, enqueu
 Credential = Annotated[HTTPAuthorizationCredentials | None, Security(HTTPBearer(auto_error=False))]
 
 
-class ApprovalInput(BaseModel):
+class ProposalMatch(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     version: Version
     fingerprint: Fingerprint
+
+
+class ApprovalInput(ProposalMatch):
     decision: Decision
 
 
@@ -97,11 +101,16 @@ class ProposalView(BaseModel):
     deployment_incident_id: str | None = None
     incident_id: str | None = None
     release_evidence_blocked: bool = False
+    can_replace: bool = False
 
 
 class ProposalReleaseEvidence(BaseModel):
     proposal_fingerprint: Fingerprint
     evidence: DeploymentEvidence
+
+
+class PublishedReplacement(ProposalMatch):
+    operation_id: UUID
 
 
 @dataclass(frozen=True)
@@ -213,8 +222,19 @@ def _deployment_request(view: ProposalView, sources: DeploymentSources) -> Incid
     )
 
 
+def _can_propose(cursor: Cursor, session: ApprovalSession) -> bool:
+    allowed, = cursor.execute(
+        "SELECT enterpriseops_workflow.lock_simulator_permission(%s, 'propose')", (session.principal_id,),
+    ).fetchone()
+    return allowed
+
+
+def _has_release_block(view: ProposalView) -> bool:
+    return view.delivery is not None and view.delivery.outcome == "blocked" and view.delivery.reason_code is not None
+
+
 def create_approval_router(
-    dsn: str, sources: DeploymentSources | None = None, *, evidence_database: Path,
+    dsn: str, sources: DeploymentSources | None = None, *, evidence_database: Path, proposal_dsn: str | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/approval-runs/{run_id}/proposals/{action_id}")
     sources = sources or {}
@@ -227,6 +247,8 @@ def create_approval_router(
             view.incident_id = next(iter(incidents)) if len(incidents) == 1 else None
             collection = _deployment_request(view, sources)
             view.deployment_incident_id = collection.incident_id if collection is not None else None
+            if proposal_dsn and _has_release_block(view):
+                view.can_replace = _can_propose(cursor, session)
             if view.can_decide and view.decision is None:
                 try:
                     read_bound_release(evidence_database, session.scope.tenant_id, view.proposal)
@@ -247,6 +269,61 @@ def create_approval_router(
             except ReleaseEvidenceUnavailable as error:
                 raise approval_error(503, str(error)) from None
             return ProposalReleaseEvidence(proposal_fingerprint=view.fingerprint, evidence=evidence) if evidence else None
+
+    @router.post("/replacement", status_code=201, operation_id="publishReplacementRollback")
+    def publish_replacement(
+        run_id: UUID, action_id: UUID, body: ProposalMatch, credentials: Credential, response: Response,
+    ) -> PublishedReplacement:
+        if not proposal_dsn:
+            raise approval_error(404, "Publishing replacements is unavailable.")
+        with _session(proposal_dsn, run_id, credentials) as (cursor, session):
+            if not _can_propose(cursor, session):
+                raise approval_error(403, "This session cannot publish proposals in this run.")
+            locked = cursor.execute(
+                "SELECT * FROM enterpriseops_workflow.lock_rollback_proposal(%s)", (action_id,),
+            ).fetchone()
+            if locked is None:
+                raise approval_error(404, "No proposal exists in this run.")
+            if locked != (body.version, body.fingerprint):
+                raise approval_error(409, "The proposal changed. Refresh the review.")
+            view = _proposal_view(cursor, session, action_id)
+            if not _has_release_block(view):
+                raise approval_error(409, "A release evidence block is required to publish a replacement.")
+            prior = view.proposal
+            receipt = cursor.execute(
+                """SELECT 1 FROM enterpriseops_workflow.rollback_receipts
+                    WHERE (tenant_id, environment, run_id, operation_id) = (%s, %s, %s, %s)""",
+                (*session.scope.key, prior.operation_id),
+            ).fetchone()
+            if receipt is not None:
+                raise approval_error(409, "The original rollback already has an execution receipt.")
+            target = cursor.execute(
+                "SELECT * FROM enterpriseops_workflow.lock_replacement_target(%s)", (action_id,),
+            ).fetchone()
+            if target is None or target[0] == target[1]:
+                raise approval_error(409, "The simulator has no eligible rollback target in this run.")
+            release, rollback_release, revision = target
+            reference = deployment_record_id(session.scope.tenant_id, prior.service_id, release)
+            references = tuple(dict.fromkeys(
+                reference if ref.startswith("deployment-records/") else ref for ref in prior.evidence_refs
+            ))
+            try:
+                replacement = RollbackProposal.model_validate(prior.model_dump() | {
+                    "version": prior.version + 1, "operation_id": uuid4(), "expected_revision": revision,
+                    "expected_release": release, "rollback_release": rollback_release, "evidence_refs": references,
+                    "expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
+                })
+            except ValidationError:
+                raise approval_error(409, "The current simulator target cannot be reviewed for rollback.") from None
+            try:
+                evidence = read_bound_release(evidence_database, session.scope.tenant_id, replacement)
+            except ReleaseEvidenceUnavailable as error:
+                raise approval_error(412, str(error)) from None
+            if evidence is None:
+                raise approval_error(412, "The proposal has no linked release record.")
+            fingerprint = record_rollback_proposal(cursor, session.scope, session.principal_id, replacement)
+        response.headers["Cache-Control"] = "no-store"
+        return PublishedReplacement(version=replacement.version, fingerprint=fingerprint, operation_id=replacement.operation_id)
 
     @router.post("/deployment-evidence", operation_id="queueRunDeploymentEvidence", status_code=202)
     def collect_evidence(

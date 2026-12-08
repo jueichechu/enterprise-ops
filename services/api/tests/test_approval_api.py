@@ -28,7 +28,9 @@ from enterpriseops_api.simulator import (
 )
 from enterpriseops_api.workflow_intake import LeaseLost, RunScope, accept_task, claim_task, complete_task, get_task_result
 from enterpriseops_api.workflow_worker import process_delivery
-from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, ROLLBACK_WORKER, SIMULATOR, temporary_postgres
+from test_workflow_intake import (
+    ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, PROPOSAL_API, ROLLBACK_WORKER, SIMULATOR, temporary_postgres,
+)
 
 
 @unittest.skipUnless(POSTGRES_AVAILABLE, "Requires local PostgreSQL tools and a non-root Unix account")
@@ -228,6 +230,60 @@ class ApprovalApiTest(unittest.TestCase):
         rejected = self.client.post(path, headers=headers, json=body | {"decision": "rejected"})
         self.assertEqual(rejected.status_code, 200, rejected.text)
         self.assertIsNone(rejected.json()["task_id"])
+
+    def test_only_a_proposer_can_publish_one_replacement_for_fresh_approval(self):
+        evidence = Path(self.enterContext(TemporaryDirectory())) / "evidence.sqlite3"
+        seed(evidence)
+        host = str(self.database.socket_dir)
+        client = self.enterContext(TestClient(create_app(
+            evidence, approval_dsn=make_conninfo(host=host, dbname="postgres", user=APPROVAL_API),
+            proposal_dsn=make_conninfo(host=host, dbname="postgres", user=PROPOSAL_API),
+        )))
+        reference = deployment_record_id(self.scope.tenant_id, self.proposal.service_id, self.proposal.expected_release)
+        prior = self.proposal.model_copy(update={"version": 2, "evidence_refs": (*self.proposal.evidence_refs, reference)})
+        with self.database.connect(SIMULATOR) as connection:
+            fingerprint = publish_rollback(connection, self.scope, self.proposer, prior)
+        old = {"version": prior.version, "fingerprint": fingerprint}
+        proposer, reviewer = self.credentials(principal=self.proposer), self.credentials()
+        path = self.path + "/replacement"
+        decision_path = self.path + "/decision"
+        self.assertEqual(client.post(path, headers=proposer, json=old).status_code, 409)
+        approved = client.post(decision_path, headers=reviewer, json=old | {"decision": "approved"})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        task_id = UUID(approved.json()["task_id"])
+        evidence.unlink()
+        blocked = self.process(task_id, evidence)
+        self.assertEqual(blocked.result["reason_code"], "release_evidence_unavailable")
+        self.assertFalse(client.get(self.path, headers=reviewer).json()["can_replace"])
+        self.assertTrue(client.get(self.path, headers=proposer).json()["can_replace"])
+        self.assertEqual(client.post(path, headers=reviewer, json=old).status_code, 403)
+        self.assertEqual(client.post(path, headers=proposer, json=old).status_code, 412)
+
+        seed(evidence)
+        with self.database.connect(ADMIN) as admin:
+            admin.execute("UPDATE enterpriseops_workflow.simulator_deployments SET revision = 3 WHERE run_id = %s",
+                          (self.scope.run_id,))
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: client.post(path, headers=proposer, json=old), range(2)))
+        self.assertEqual(sorted(result.status_code for result in results), [201, 409], [result.text for result in results])
+        published = next(result.json() for result in results if result.status_code == 201)
+        self.assertNotEqual(published["operation_id"], str(prior.operation_id))
+        view = client.get(self.path, headers=reviewer).json()
+        self.assertEqual(view["proposal"]["expected_revision"], 3)
+        self.assertEqual(view["proposal"]["version"], prior.version + 1)
+        self.assertEqual(view["fingerprint"], published["fingerprint"])
+        self.assertIsNone(view["decision"])
+        self.assertIsNone(view["delivery"])
+        self.assertEqual(self.target(), ("v2.8.1", 3, 0))
+        self.assertEqual(self.process(task_id, evidence), blocked)
+        self.assertEqual(client.post(decision_path, headers=reviewer, json=old | {"decision": "approved"}).status_code, 409)
+        new = {"version": published["version"], "fingerprint": published["fingerprint"], "decision": "approved"}
+        self.assertEqual(client.post(decision_path, headers=proposer, json=new).status_code, 403)
+        approved = client.post(decision_path, headers=reviewer, json=new)
+        self.assertEqual(approved.status_code, 200, approved.text)
+        result = self.process(UUID(approved.json()["task_id"]), evidence)
+        self.assertEqual(result.result["outcome"], "verified")
+        self.assertEqual(self.target(), ("v2.8.0", 4, 1))
 
     def test_deployment_evidence_respects_run_session_and_current_source(self):
         source = GitHubSource("fixture-owner/demo", "synthetic")

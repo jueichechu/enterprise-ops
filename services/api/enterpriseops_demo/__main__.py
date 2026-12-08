@@ -53,7 +53,7 @@ SCENARIOS = (
 @dataclass(frozen=True)
 class DemoRun:
     scope: RunScope
-    operation_id: UUID
+    action_id: UUID
     executor: UUID
     verifier: UUID
 
@@ -133,13 +133,15 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
                 (proposer, "propose"), (reviewer, "approve"), (executor, "execute"), (verifier, "verify"),
             )],
         )
-    admin.execute(
-        """INSERT INTO enterpriseops_workflow.identity_run_memberships
-                  (issuer, subject, tenant_id, environment, run_id, principal_id)
-           VALUES (%s, %s, %s, %s, %s, %s)""",
-        (ISSUER, scenario.tenant, *scope.key, reviewer),
-    )
-    return DemoRun(scope, proposal.operation_id, executor, verifier), proposer, proposal
+        cursor.executemany(
+            """INSERT INTO enterpriseops_workflow.identity_run_memberships
+                      (issuer, subject, tenant_id, environment, run_id, principal_id)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            [(ISSUER, subject, *scope.key, principal) for subject, principal in (
+                (scenario.tenant, reviewer), (scenario.tenant + "-proposer", proposer),
+            )],
+        )
+    return DemoRun(scope, proposal.action_id, executor, verifier), proposer, proposal
 
 
 def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path) -> None:
@@ -150,9 +152,12 @@ def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path) -> None:
                      FROM enterpriseops_workflow.accepted_tasks AS task
                      JOIN enterpriseops_workflow.dispatch_outbox AS delivery
                        USING (tenant_id, environment, run_id, task_id)
-                    WHERE (task.tenant_id, task.environment, task.run_id, task.operation_id) = (%s, %s, %s, %s)
+                     JOIN enterpriseops_workflow.rollback_proposals AS proposal
+                       USING (tenant_id, environment, run_id)
+                    WHERE (proposal.tenant_id, proposal.environment, proposal.run_id, proposal.action_id) = (%s, %s, %s, %s)
+                      AND task.operation_id = (proposal.proposal->>'operation_id')::uuid
                       AND delivery.completed_at IS NULL AND task.request->>'kind' = 'execute_approved_rollback'""",
-                (*run.scope.key, run.operation_id),
+                (*run.scope.key, run.action_id),
             ).fetchone()
         if queued:
             process_delivery(worker, run.scope, queued[0], evidence,
@@ -217,9 +222,10 @@ def main():
         directory = Path(temporary)
         dsn = stack.enter_context(temporary_database(directory))
         runs = provision(dsn)
-        identity_url, client_secret = stack.enter_context(
-            provider(origin + "/auth/review/callback", {scenario.tenant: scenario.customer for scenario in SCENARIOS}),
-        )
+        identities = {subject: label for scenario in SCENARIOS for subject, label in (
+            (scenario.tenant, scenario.customer), (scenario.tenant + "-proposer", scenario.customer + " proposer"),
+        )}
+        identity_url, client_secret = stack.enter_context(provider(origin + "/auth/review/callback", identities))
         evidence = directory / "evidence.sqlite3"
         seed(evidence)
         identity = {"ENTERPRISEOPS_OIDC_ISSUER": ISSUER, "ENTERPRISEOPS_OIDC_AUDIENCE": CLIENT_ID}
@@ -227,6 +233,7 @@ def main():
             [sys.executable, "-m", "uvicorn", "enterpriseops_api.main:app", "--host", "127.0.0.1", "--port",
              str(api_port), "--no-access-log"], API, os.environ | identity | {
                 "ENTERPRISEOPS_EVIDENCE_DB": str(evidence), "ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"),
+                "ENTERPRISEOPS_PROPOSALS_DSN": dsn("demo_proposer"),
                 "ENTERPRISEOPS_SESSION_ISSUER_DSN": dsn("demo_identity"), "ENTERPRISEOPS_OIDC_JWKS_URL": identity_url + "/keys",
             }, api_url + "/health", stop,
         ))

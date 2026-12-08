@@ -2,16 +2,19 @@ GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_proposer, demo_review, demo
 
 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text),
     enterpriseops_workflow.lock_rollback_proposal(uuid) TO demo_proposer, demo_review, demo_worker;
-GRANT EXECUTE ON FUNCTION enterpriseops_workflow.resolve_approval_session(bytea, uuid) TO demo_review;
+GRANT EXECUTE ON FUNCTION enterpriseops_workflow.resolve_approval_session(bytea, uuid) TO demo_review, demo_proposer;
+GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_replacement_target(uuid) TO demo_proposer;
 
 GRANT SELECT, INSERT ON enterpriseops_workflow.rollback_proposals TO demo_proposer;
 GRANT UPDATE (version, fingerprint, proposal) ON enterpriseops_workflow.rollback_proposals TO demo_proposer;
+GRANT SELECT ON enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.accepted_tasks TO demo_proposer;
+GRANT SELECT (tenant_id, environment, run_id, operation_id) ON enterpriseops_workflow.rollback_receipts TO demo_proposer;
 
 GRANT SELECT ON enterpriseops_workflow.rollback_proposals, enterpriseops_workflow.rollback_decisions TO demo_review;
 GRANT INSERT ON enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.dispatch_outbox TO demo_review;
 GRANT SELECT, INSERT ON enterpriseops_workflow.accepted_tasks TO demo_review;
 GRANT SELECT (tenant_id, environment, run_id, task_id, lease_expires_at, completed_at, result)
-    ON enterpriseops_workflow.dispatch_outbox TO demo_review;
+    ON enterpriseops_workflow.dispatch_outbox TO demo_review, demo_proposer;
 GRANT SELECT (tenant_id, environment, run_id, operation_id, action_id, version, fingerprint, release, executed_at)
     ON enterpriseops_workflow.rollback_receipts TO demo_review;
 
@@ -26,6 +29,7 @@ GRANT EXECUTE ON FUNCTION
 GRANT SELECT ON enterpriseops_workflow.accepted_tasks, enterpriseops_workflow.dispatch_outbox,
     enterpriseops_workflow.rollback_decisions, enterpriseops_workflow.rollback_receipts,
     enterpriseops_workflow.simulator_deployments TO demo_worker;
+GRANT SELECT (tenant_id, environment, run_id, action_id, proposal) ON enterpriseops_workflow.rollback_proposals TO demo_worker;
 GRANT UPDATE (lease_version, lease_expires_at, completed_at, result)
     ON enterpriseops_workflow.dispatch_outbox TO demo_worker;
 GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO demo_worker;

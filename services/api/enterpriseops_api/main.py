@@ -19,11 +19,13 @@ IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=1
 
 def create_app(
     database: Path, *, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
-    github_sources: DeploymentSources | None = None,
+    github_sources: DeploymentSources | None = None, proposal_dsn: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
     if approval_dsn:
-        app.include_router(create_approval_router(approval_dsn, github_sources, evidence_database=database))
+        app.include_router(create_approval_router(
+            approval_dsn, github_sources, evidence_database=database, proposal_dsn=proposal_dsn,
+        ))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))
     if identity is not None:
@@ -58,6 +60,7 @@ def create_app(
 app = create_app(
     Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
     approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
+    proposal_dsn=os.environ.get("ENTERPRISEOPS_PROPOSALS_DSN"),
     identity=IdentityConfig.from_environment(),
     github_sources=configured_sources(os.environ.get(SOURCE_SETTING)) if os.environ.get("ENTERPRISEOPS_APPROVALS_DSN") else None,
 )

@@ -10,7 +10,9 @@ import {
   approvalCookie, approvalPath, readInvestigationActivity, readInvestigationDeploymentEvidence, readRunApproval,
   readProposalReleaseEvidence, readRunDeploymentEvidence, type InvestigationActivity, type ProposalView, type RunDeploymentEvidence,
 } from "@/lib/run-approvals";
-import { collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, signInToRunApproval } from "./actions";
+import {
+  collectRunDeployments, connectRunApproval, decideRunApproval, disconnectRunApproval, replaceRunProposal, signInToRunApproval,
+} from "./actions";
 import { InvestigationTimeline, ReleaseEvidenceBlockDetails } from "./investigation-activity";
 
 const messages: Record<string, string> = {
@@ -27,6 +29,9 @@ const messages: Record<string, string> = {
   evidence_missing: "This proposal has no configured GitHub deployment source.",
   evidence_unavailable: "The collection request could not be confirmed. Refresh to check its status.",
   release_evidence: "Approval requires matching release evidence. Refresh status after the ledger is restored.",
+  replacement_evidence: "The ledger must match the current simulator releases before you can publish a replacement.",
+  proposer_required: "Proposal permission is required to publish a replacement.",
+  replacement_published: "Replacement published. The new proposal awaits approval.",
 };
 
 const deadlineFormat = new Intl.DateTimeFormat("en-US", {
@@ -101,7 +106,7 @@ export async function RunReview({ params, searchParams, mode = "approval" }: Run
     <div className="standard-page run-approval">
       <Link href="/approvals">Approvals</Link>
       <h1 className="page-title">{investigation ? "Run investigation" : "Run approval"}</h1>
-      {notice && !evidenceNoticeShownInPanel && <p role="alert">{notice}</p>}
+      {notice && !evidenceNoticeShownInPanel && <p role={notice === messages.replacement_published ? "status" : "alert"}>{notice}</p>}
       {!result.ok ? (
         <section className="panel run-approval-access">
           {result.reason === "session" ? (
@@ -167,10 +172,12 @@ function RunActivity({ view, activity, runId, path }: {
           <RunStatus view={view} expired={Date.parse(proposal.expires_at) <= Date.now()} />
         </div>
         <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
-        {delivery?.outcome === "blocked" && delivery.reason_code && <ReleaseEvidenceBlockDetails reason={delivery.reason_code} />}
+        {delivery?.outcome === "blocked" && delivery.reason_code &&
+          <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} />}
         {delivery?.verification && <VerificationDetails verification={delivery.verification} />}
         <div className="inline-actions">
           <Link href={`${path}/investigation`} className="button primary">Open investigation</Link>
+          {view.can_replace && <Link href={path} className="button secondary">Review rollback</Link>}
           <a href={`${path}/activity`} className="button secondary">Refresh activity</a>
         </div>
       </section>
@@ -220,7 +227,8 @@ function RunInvestigation({ view, evidence, activity, unavailable, releaseEviden
         </section>
         <section className="verification">
           <h2>Verification</h2>
-          {delivery?.outcome === "blocked" && delivery.reason_code ? <ReleaseEvidenceBlockDetails reason={delivery.reason_code} /> :
+          {delivery?.outcome === "blocked" && delivery.reason_code ?
+            <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} /> :
             delivery?.verification ? <VerificationDetails verification={delivery.verification} /> : (
             <p className="muted">{delivery?.outcome === "blocked" || delivery?.outcome === "invalid_request"
               ? "Execution could not complete." : "Verification follows simulated execution."}</p>
@@ -366,7 +374,13 @@ function ReviewPanel({ view, path, runId, actionId }: {
         </ul>
       </div>
       <div>
-        {delivery?.outcome === "blocked" && delivery.reason_code && <ReleaseEvidenceBlockDetails reason={delivery.reason_code} />}
+        {delivery?.outcome === "blocked" && delivery.reason_code &&
+          <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} />}
+        {view.can_replace && (
+          <form action={replaceRunProposal.bind(null, runId, actionId, proposal.version, view.fingerprint)}>
+            <button className="button primary" type="submit">Publish replacement proposal</button>
+          </form>
+        )}
         {verification && (
           <>
             <h3>Verification</h3>

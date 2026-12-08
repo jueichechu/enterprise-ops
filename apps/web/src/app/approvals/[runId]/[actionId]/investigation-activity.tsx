@@ -12,12 +12,14 @@ const evidenceBlockMessages = {
   },
 } satisfies Record<ReleaseEvidenceFailure, { summary: string; recovery: string }>;
 
-export function ReleaseEvidenceBlockDetails({ reason }: { reason: ReleaseEvidenceFailure }) {
+export function ReleaseEvidenceBlockDetails({ reason, canReplace = false }: {
+  reason: ReleaseEvidenceFailure; canReplace?: boolean;
+}) {
   const { summary, recovery } = evidenceBlockMessages[reason];
   return (
     <>
       <p>{summary}</p>
-      <p className="muted">{recovery}</p>
+      <p className="muted">{canReplace ? "Resolve the ledger issue, then publish a replacement for fresh approval." : recovery}</p>
     </>
   );
 }

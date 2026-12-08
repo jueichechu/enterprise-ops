@@ -47,6 +47,7 @@ export function InvestigationTimeline({ activity }: { activity: InvestigationAct
   return (
     <section className="activity-section investigation-timeline" aria-labelledby="investigation-activity">
       <h2 id="investigation-activity">Activity</h2>
+      {activity?.older_attempts_omitted && <p className="muted">Showing the 10 most recent rollback attempts.</p>}
       {!activity ? <p className="muted" role="status">Activity is unavailable. Refresh the investigation to try again.</p> :
         activity.events.length === 0 ? <p className="muted">No activity recorded yet.</p> : (
           <ol className="activity-list" role="list">
@@ -56,7 +57,7 @@ export function InvestigationTimeline({ activity }: { activity: InvestigationAct
                 "collection_unavailable", "collection_invalid"].includes(event.kind);
               const Marker = verified ? IconCircleCheckFilled : failed || event.kind === "rejected" ? IconX : IconClock;
               const context = "page" in event ? `Page ${event.page}` :
-                `Proposal v${event.version} · ${event.release}`;
+                `${event.version < activity.proposal_version ? "Earlier proposal" : "Proposal"} v${event.version} · ${event.release}`;
               const evidenceBlock = event.kind === "rollback_blocked" && event.reason_code
                 ? evidenceBlockMessages[event.reason_code] : null;
               return (

@@ -254,6 +254,9 @@ class ApprovalApiTest(unittest.TestCase):
         evidence.unlink()
         blocked = self.process(task_id, evidence)
         self.assertEqual(blocked.result["reason_code"], "release_evidence_unavailable")
+        activity_path = self.path + "/activity"
+        original_events = client.get(activity_path, headers=reviewer).json()["events"]
+        self.assertEqual([event["kind"] for event in original_events], ["approved", "rollback_blocked"])
         self.assertFalse(client.get(self.path, headers=reviewer).json()["can_replace"])
         self.assertTrue(client.get(self.path, headers=proposer).json()["can_replace"])
         self.assertEqual(client.post(path, headers=reviewer, json=old).status_code, 403)
@@ -275,6 +278,9 @@ class ApprovalApiTest(unittest.TestCase):
         self.assertIsNone(view["decision"])
         self.assertIsNone(view["delivery"])
         self.assertEqual(self.target(), ("v2.8.1", 3, 0))
+        self.assertEqual(client.get(activity_path, headers=reviewer).json(), {
+            "proposal_version": 3, "events": original_events, "older_attempts_omitted": False,
+        })
         self.assertEqual(self.process(task_id, evidence), blocked)
         self.assertEqual(client.post(decision_path, headers=reviewer, json=old | {"decision": "approved"}).status_code, 409)
         new = {"version": published["version"], "fingerprint": published["fingerprint"], "decision": "approved"}
@@ -284,6 +290,19 @@ class ApprovalApiTest(unittest.TestCase):
         result = self.process(UUID(approved.json()["task_id"]), evidence)
         self.assertEqual(result.result["outcome"], "verified")
         self.assertEqual(self.target(), ("v2.8.0", 4, 1))
+
+        other = prior.model_copy(update={"action_id": uuid4(), "operation_id": uuid4()})
+        with self.database.connect(SIMULATOR) as connection:
+            publish_rollback(connection, self.scope, self.proposer, other)
+            decide_rollback(connection, self.scope, self.approver, other, "rejected")
+        history = client.get(activity_path, headers=reviewer).json()["events"]
+        self.assertEqual(history[:2], original_events)
+        self.assertEqual([(event["version"], event["kind"]) for event in history], [
+            (2, "approved"), (2, "rollback_blocked"), (3, "approved"), (3, "rollback_applied"), (3, "recovery_verified"),
+        ])
+        self.assertEqual(len({event["id"] for event in history}), len(history))
+        foreign = self.credentials(scope=replace(self.scope, tenant_id="contoso-retail"))
+        self.assertEqual(client.get(activity_path, headers=foreign).status_code, 404)
 
     def test_deployment_evidence_respects_run_session_and_current_source(self):
         source = GitHubSource("fixture-owner/demo", "synthetic")
@@ -547,7 +566,7 @@ class ApprovalApiTest(unittest.TestCase):
         with self.database.connect(SIMULATOR) as connection:
             newer = self.proposal.model_copy(update={"version": 2, "operation_id": uuid4()})
             publish_rollback(connection, self.scope, self.proposer, newer)
-        self.assertEqual(self.client.get(path, headers=headers).json(), {"proposal_version": 2, "events": []})
+        self.assertEqual(self.client.get(path, headers=headers).json(), verified | {"proposal_version": 2})
 
     def test_expired_or_forged_lease_cannot_authorize_execution(self):
         task_id = self.approve()

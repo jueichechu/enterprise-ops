@@ -168,6 +168,7 @@ function RunActivity({ view, activity, runId, path }: {
           <div>
             <h2>Roll back {proposal.service_id}</h2>
             <p className="record-id">Run {runId}</p>
+            <p className="record-id">Current proposal v{proposal.version}</p>
           </div>
           <RunStatus view={view} expired={Date.parse(proposal.expires_at) <= Date.now()} />
         </div>

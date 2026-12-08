@@ -153,6 +153,7 @@ export function readProposalReleaseEvidence(runId: string, actionId: string, tok
 const activityEvent = z.object({ id: z.string(), occurred_at: z.iso.datetime({ offset: true }) });
 const investigationActivity = z.object({
   proposal_version: z.number().int().positive(),
+  older_attempts_omitted: z.boolean().default(false),
   events: z.array(z.union([
     activityEvent.extend({
       kind: z.enum(["collection_requested", "deployments_collected", "no_deployments", "collection_rate_limited",
@@ -166,7 +167,7 @@ const investigationActivity = z.object({
       release: z.string(),
       reason_code: releaseEvidenceFailure.optional(),
     }),
-  ])).max(24),
+  ])).max(60),
 });
 export type InvestigationActivity = z.infer<typeof investigationActivity>;
 

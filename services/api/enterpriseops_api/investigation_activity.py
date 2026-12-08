@@ -38,7 +38,11 @@ InvestigationEvent = CollectionEvent | RollbackEvent
 
 class InvestigationActivity(BaseModel):
     proposal_version: PositiveInt
-    events: Annotated[list[InvestigationEvent], Field(max_length=24)]
+    events: Annotated[list[InvestigationEvent], Field(max_length=60)]
+    older_attempts_omitted: bool = False
+
+
+ROLLBACK_HISTORY_LIMIT = 10
 
 
 collection_completions = {
@@ -66,45 +70,64 @@ def _collection_events(
     return events
 
 
-def _rollback_events(cursor: Cursor, scope: RunScope, view: ProposalView) -> list[InvestigationEvent]:
-    decision, proposal = view.decision, view.proposal
-    if decision is None:
-        return []
-    version, release = proposal.version, proposal.rollback_release
-    events: list[InvestigationEvent] = [
-        RollbackEvent(id="decision", occurred_at=decision.decided_at, kind=decision.decision, version=version, release=release),
-    ]
-    if decision.revoked_at:
-        events.append(RollbackEvent(id="revoked", occurred_at=decision.revoked_at, kind="approval_revoked",
-                                    version=version, release=release))
-    if decision.decision != "approved":
-        return events
-
-    # Read the effect receipt and the saved worker result in the same snapshot.
-    executed_at, applied_release, completed_at, result = cursor.execute(
-        """SELECT receipt.executed_at, receipt.release, delivery.completed_at, delivery.result
-             FROM (VALUES (%s::text, %s::text, %s::uuid)) AS scope(tenant_id, environment, run_id)
-             LEFT JOIN enterpriseops_workflow.rollback_receipts AS receipt
-               ON (receipt.tenant_id, receipt.environment, receipt.run_id)
-                = (scope.tenant_id, scope.environment, scope.run_id)
-              AND (receipt.operation_id, receipt.action_id, receipt.version, receipt.fingerprint) = (%s, %s, %s, %s)
+def _rollback_events(cursor: Cursor, scope: RunScope, view: ProposalView) -> tuple[list[InvestigationEvent], bool]:
+    # Each saved decision anchors one version, including versions replaced by a later proposal.
+    rows = cursor.execute(
+        """WITH attempts AS MATERIALIZED (
+               SELECT tenant_id, environment, run_id, action_id, version, fingerprint, decision, decided_at, revoked_at,
+                      proposal->>'rollback_release' AS release, (proposal->>'operation_id')::uuid AS operation_id
+                 FROM enterpriseops_workflow.rollback_decisions
+                WHERE (tenant_id, environment, run_id, action_id) = (%s, %s, %s, %s)
+                  AND (version < %s OR (version, fingerprint) = (%s, %s))
+                ORDER BY version DESC
+                LIMIT %s
+           )
+           SELECT attempt.version, attempt.release, attempt.decision, attempt.decided_at, attempt.revoked_at,
+                  receipt.executed_at, receipt.release, delivery.completed_at, delivery.result
+             FROM attempts AS attempt
+             LEFT JOIN enterpriseops_workflow.accepted_tasks AS task
+               ON (task.tenant_id, task.environment, task.run_id, task.operation_id)
+                = (attempt.tenant_id, attempt.environment, attempt.run_id, attempt.operation_id)
+              AND attempt.decision = 'approved'
+              AND task.request->>'kind' = 'execute_approved_rollback'
+              AND task.request->>'fingerprint' = attempt.fingerprint
              LEFT JOIN enterpriseops_workflow.dispatch_outbox AS delivery
                ON (delivery.tenant_id, delivery.environment, delivery.run_id, delivery.task_id)
-                = (scope.tenant_id, scope.environment, scope.run_id, %s)""",
-        (*scope.key, proposal.operation_id, proposal.action_id, version, view.fingerprint, decision.task_id),
-    ).fetchone()
+                = (task.tenant_id, task.environment, task.run_id, task.task_id)
+             LEFT JOIN enterpriseops_workflow.rollback_receipts AS receipt
+               ON (receipt.tenant_id, receipt.environment, receipt.run_id, receipt.operation_id)
+                = (attempt.tenant_id, attempt.environment, attempt.run_id, attempt.operation_id)
+              AND (receipt.action_id, receipt.version, receipt.fingerprint)
+                = (attempt.action_id, attempt.version, attempt.fingerprint)
+              AND attempt.decision = 'approved'
+            ORDER BY attempt.version DESC""",
+        (*scope.key, view.proposal.action_id, view.proposal.version, view.proposal.version, view.fingerprint,
+         ROLLBACK_HISTORY_LIMIT + 1),
+    ).fetchall()
+    events = [event for row in reversed(rows[:ROLLBACK_HISTORY_LIMIT]) for event in _attempt_events(row)]
+    return events, len(rows) > ROLLBACK_HISTORY_LIMIT
+
+
+def _attempt_events(row) -> list[InvestigationEvent]:
+    version, release, decision, decided_at, revoked_at, executed_at, applied_release, completed_at, result = row
+    events: list[InvestigationEvent] = [
+        RollbackEvent(id=f"{version}:decision", occurred_at=decided_at, kind=decision, version=version, release=release),
+    ]
+    if revoked_at:
+        events.append(RollbackEvent(id=f"{version}:revoked", occurred_at=revoked_at, kind="approval_revoked",
+                                    version=version, release=release))
     if executed_at:
-        events.append(RollbackEvent(id="applied", occurred_at=executed_at, kind="rollback_applied",
+        events.append(RollbackEvent(id=f"{version}:applied", occurred_at=executed_at, kind="rollback_applied",
                                     version=version, release=applied_release))
     if completed_at and result is not None:
         delivery = DeliveryView.model_validate(result)
         if delivery.outcome in ("verified", "verification_failed") and executed_at and delivery.verification:
             finished = "recovery_verified" if delivery.outcome == "verified" else "recovery_failed"
-            events.append(RollbackEvent(id="verification", occurred_at=completed_at, kind=finished,
+            events.append(RollbackEvent(id=f"{version}:verification", occurred_at=completed_at, kind=finished,
                                         version=version, release=delivery.verification.observed_release))
         elif delivery.outcome in ("blocked", "invalid_request"):
             finished = "rollback_blocked" if delivery.outcome == "blocked" else "rollback_invalid"
-            events.append(RollbackEvent(id="execution_failed", occurred_at=completed_at, kind=finished,
+            events.append(RollbackEvent(id=f"{version}:execution_failed", occurred_at=completed_at, kind=finished,
                                         version=version, release=release, reason_code=delivery.reason_code))
     return events
 
@@ -117,9 +140,12 @@ def create_investigation_activity_router(dsn: str, sources: DeploymentSources) -
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
             try:
-                events = _collection_events(cursor, session.scope, view, sources) + _rollback_events(cursor, session.scope, view)
+                attempts, older_attempts_omitted = _rollback_events(cursor, session.scope, view)
+                events = _collection_events(cursor, session.scope, view, sources) + attempts
                 events.sort(key=lambda event: event.occurred_at)
-                activity = InvestigationActivity(proposal_version=view.proposal.version, events=events)
+                activity = InvestigationActivity(
+                    proposal_version=view.proposal.version, events=events, older_attempts_omitted=older_attempts_omitted,
+                )
             except ValidationError:
                 raise approval_error(503, "The recorded investigation activity is unavailable.") from None
         response.headers["Cache-Control"] = "no-store"

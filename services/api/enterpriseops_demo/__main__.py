@@ -142,7 +142,7 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
     return DemoRun(scope, proposal.operation_id, executor, verifier), proposer, proposal
 
 
-def run_pending_rollbacks(worker, runs: list[DemoRun]) -> None:
+def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path) -> None:
     for run in runs:
         with scoped_transaction(worker, run.scope):
             queued = worker.execute(
@@ -155,7 +155,7 @@ def run_pending_rollbacks(worker, runs: list[DemoRun]) -> None:
                 (*run.scope.key, run.operation_id),
             ).fetchone()
         if queued:
-            process_delivery(worker, run.scope, queued[0], None,
+            process_delivery(worker, run.scope, queued[0], evidence,
                              rollback_executor=run.executor, rollback_verifier=run.verifier)
 
 
@@ -245,7 +245,7 @@ def main():
         while not stop.wait(0.5):
             if api.poll() is not None or web.poll() is not None:
                 raise RuntimeError("A demo server stopped unexpectedly.")
-            run_pending_rollbacks(worker, runs)
+            run_pending_rollbacks(worker, runs, evidence)
 
 
 if __name__ == "__main__":

@@ -180,9 +180,19 @@ class ApprovalApiTest(unittest.TestCase):
         seed(evidence_db)
         approved = client.post(decision_path, headers=headers, json=body)
         self.assertEqual(approved.status_code, 200, approved.text)
-        self.assertEqual(self.database.dispatch_count(UUID(approved.json()["task_id"])), 1)
+        task_id = UUID(approved.json()["task_id"])
+        self.assertEqual(self.database.dispatch_count(task_id), 1)
         evidence_db.unlink()
         self.assertEqual(client.post(decision_path, headers=headers, json=body).json(), approved.json())
+        seed(evidence_db)
+        with closing(sqlite3.connect(evidence_db)) as store, store:
+            store.execute("UPDATE deployments SET payload = json_set(payload, '$.detail.deployedRelease', 'v2.8.2') "
+                          "WHERE customer_id = 'northstar-commerce' AND incident_id = 'INC-1042'")
+        blocked = self.process(task_id, evidence_db)
+        self.assertEqual(blocked.result, {"outcome": "blocked", "reason": "The release evidence does not match the proposal."})
+        self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+        seed(evidence_db)
+        self.assertEqual(self.process(task_id, evidence_db), blocked)
 
     def test_inconsistent_release_reference_blocks_approval_and_allows_rejection(self):
         proposal = self.proposal.model_copy(update={
@@ -355,10 +365,10 @@ class ApprovalApiTest(unittest.TestCase):
                 (task_id,),
             )
 
-    def process(self, task_id):
+    def process(self, task_id, evidence_database=None):
         with self.database.connect(ROLLBACK_WORKER) as worker:
             return process_delivery(
-                worker, self.scope, task_id, None, rollback_executor=self.executor, rollback_verifier=self.verifier,
+                worker, self.scope, task_id, evidence_database, rollback_executor=self.executor, rollback_verifier=self.verifier,
             )
 
     def test_approval_rolls_back_when_outbox_write_fails(self):

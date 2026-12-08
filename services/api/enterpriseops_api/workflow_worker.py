@@ -45,7 +45,7 @@ def process_delivery(
     if kind == "execute_approved_rollback":
         if rollback_executor is None or rollback_verifier is None:
             raise ValueError("The rollback worker needs configured executor and verifier identities.")
-        result = _process_rollback(connection, scope, lease, rollback_executor, rollback_verifier)
+        result = _process_rollback(connection, scope, lease, rollback_executor, rollback_verifier, evidence_database)
     elif kind == INCIDENT_READ:
         try:
             request = IncidentDeploymentRead.model_validate(lease.request)
@@ -75,9 +75,10 @@ def _read_evidence(scope: RunScope, lease: TaskLease, evidence_database: Path | 
 
 def _process_rollback(
     connection: psycopg.Connection, scope: RunScope, lease: TaskLease, executor_id: UUID, verifier_id: UUID,
+    evidence_database: Path | None,
 ) -> dict[str, JsonValue]:
     try:
-        receipt, proposal = execute_queued_rollback(connection, scope, executor_id, lease)
+        receipt, proposal = execute_queued_rollback(connection, scope, executor_id, lease, evidence_database=evidence_database)
     except ValidationError:
         return {"outcome": "invalid_request"}
     except RollbackRejected as error:
@@ -101,7 +102,8 @@ def main() -> None:
     parser.add_argument("--environment", required=True)
     parser.add_argument("--run-id", type=UUID, required=True)
     parser.add_argument("--task-id", type=UUID, required=True)
-    parser.add_argument("--evidence-db", type=Path, help="SQLite file for deployment evidence reads")
+    parser.add_argument("--evidence-db", type=Path, default=os.environ.get("ENTERPRISEOPS_EVIDENCE_DB"),
+                        help="SQLite release ledger (defaults to ENTERPRISEOPS_EVIDENCE_DB)")
     args = parser.parse_args()
     dsn = os.environ.get("ENTERPRISEOPS_WORKFLOW_DSN")
     if not dsn:

@@ -1,14 +1,13 @@
 """Expose proposal review for a session bound to one simulator run."""
 
 from contextlib import contextmanager
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
-import sqlite3
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -20,7 +19,7 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .deployments import deployment_record_id, read_deployment
+from .deployments import ReleaseEvidenceUnavailable, deployment_incident_ids, read_bound_release
 from .incident_deployments import INCIDENT_READ, DeploymentSources, IncidentDeploymentRead
 from .models import DeploymentEvidence
 from .simulator import (
@@ -87,10 +86,6 @@ class ProposalView(BaseModel):
 class ProposalReleaseEvidence(BaseModel):
     proposal_fingerprint: Fingerprint
     evidence: DeploymentEvidence
-
-
-class ReleaseEvidenceUnavailable(ValueError):
-    """The proposed rollback's linked release record could not be validated."""
 
 
 @dataclass(frozen=True)
@@ -189,30 +184,6 @@ def _proposal_view(cursor: Cursor, session: ApprovalSession, action_id: UUID) ->
         raise approval_error(503, "The stored proposal is unavailable.") from None
 
 
-def deployment_incident_ids(evidence_refs: Iterable[str]) -> set[str]:
-    return {match[1] for reference in evidence_refs
-            if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
-
-
-def _read_bound_release(database: Path, scope: RunScope, proposal: RollbackProposal) -> DeploymentEvidence | None:
-    references = {ref for ref in proposal.evidence_refs if ref.startswith("deployment-records/")}
-    if not references:
-        return None
-    reference = deployment_record_id(scope.tenant_id, proposal.service_id, proposal.expected_release)
-    incidents = deployment_incident_ids(proposal.evidence_refs)
-    if references != {reference} or len(incidents) != 1:
-        raise ReleaseEvidenceUnavailable("The release evidence reference does not match the proposal.")
-    try:
-        evidence = read_deployment(database, scope.tenant_id, next(iter(incidents)))
-    except (sqlite3.Error, ValueError):
-        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.") from None
-    if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
-        reference, proposal.expected_release, proposal.rollback_release,
-    ):
-        raise ReleaseEvidenceUnavailable("The release evidence does not match the proposal.")
-    return evidence
-
-
 def _deployment_request(view: ProposalView, sources: DeploymentSources) -> IncidentDeploymentRead | None:
     eligible = [(incident, sources[(view.tenant_id, view.environment, incident)])
                 for incident in deployment_incident_ids(view.proposal.evidence_refs)
@@ -242,7 +213,7 @@ def create_approval_router(
             view.deployment_incident_id = collection.incident_id if collection is not None else None
             if view.can_decide and view.decision is None:
                 try:
-                    _read_bound_release(evidence_database, session.scope, view.proposal)
+                    read_bound_release(evidence_database, session.scope.tenant_id, view.proposal)
                 except ReleaseEvidenceUnavailable:
                     view.release_evidence_blocked = True
         response.headers["Cache-Control"] = "no-store"
@@ -256,7 +227,7 @@ def create_approval_router(
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
             try:
-                evidence = _read_bound_release(evidence_database, session.scope, view.proposal)
+                evidence = read_bound_release(evidence_database, session.scope.tenant_id, view.proposal)
             except ReleaseEvidenceUnavailable as error:
                 raise approval_error(503, str(error)) from None
             return ProposalReleaseEvidence(proposal_fingerprint=view.fingerprint, evidence=evidence) if evidence else None
@@ -329,7 +300,7 @@ def create_approval_router(
                 if revoked_at is None and (created or active):
                     if task_id is None:
                         try:
-                            _read_bound_release(evidence_database, session.scope, view.proposal)
+                            read_bound_release(evidence_database, session.scope.tenant_id, view.proposal)
                         except ReleaseEvidenceUnavailable as error:
                             # A raised error rolls back the decision and any work in this transaction.
                             raise approval_error(412, str(error)) from None

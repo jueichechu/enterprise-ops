@@ -1,11 +1,23 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
+from typing import TYPE_CHECKING
 
 from .models import DeploymentEvidence
 
+if TYPE_CHECKING:
+    from .simulator import RollbackProposal
+
 
 DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / ".data" / "evidence.sqlite3"
+
+
+class ReleaseEvidenceUnavailable(ValueError):
+    """The proposed rollback's linked release record could not be validated."""
 
 
 def deployment_record_id(customer_id: str, service_id: str, deployed_release: str) -> str:
@@ -28,4 +40,30 @@ def read_deployment(database: Path, customer_id: str, incident_id: str) -> Deplo
     evidence = DeploymentEvidence.model_validate_json(row[0])
     if (evidence.customerId, evidence.incidentId) != (customer_id, incident_id):
         raise ValueError("Deployment record scope does not match its index.")
+    return evidence
+
+
+def deployment_incident_ids(evidence_refs: Iterable[str]) -> set[str]:
+    return {match[1] for reference in evidence_refs
+            if (match := re.fullmatch(r"deployment-(INC-[0-9]{1,12})", reference))}
+
+
+def read_bound_release(database: Path | None, tenant_id: str, proposal: RollbackProposal) -> DeploymentEvidence | None:
+    references = {ref for ref in proposal.evidence_refs if ref.startswith("deployment-records/")}
+    if not references:
+        return None
+    reference = deployment_record_id(tenant_id, proposal.service_id, proposal.expected_release)
+    incidents = deployment_incident_ids(proposal.evidence_refs)
+    if references != {reference} or len(incidents) != 1:
+        raise ReleaseEvidenceUnavailable("The release evidence reference does not match the proposal.")
+    if database is None:
+        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.")
+    try:
+        evidence = read_deployment(database, tenant_id, next(iter(incidents)))
+    except (OSError, sqlite3.Error, ValueError):
+        raise ReleaseEvidenceUnavailable("The proposal release evidence is unavailable.") from None
+    if evidence is None or (evidence.sourceRecordId, evidence.detail.deployedRelease, evidence.detail.previousRelease) != (
+        reference, proposal.expected_release, proposal.rollback_release,
+    ):
+        raise ReleaseEvidenceUnavailable("The release evidence does not match the proposal.")
     return evidence

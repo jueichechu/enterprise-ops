@@ -19,7 +19,8 @@ from jwt.exceptions import InvalidTokenError, PyJWKSetError, PyJWTError
 import psycopg
 from pydantic import BaseModel, ValidationError
 
-from .approval_api import Credential, approval_error, deployment_incident_ids
+from .approval_api import Credential, approval_error
+from .deployments import deployment_incident_ids
 
 
 @dataclass(frozen=True)

@@ -333,7 +333,7 @@ class CloudDeliveryTest(unittest.TestCase):
         proposal = RollbackProposal(
             action_id=uuid4(), version=1, operation_id=uuid4(), service_id="checkout-api",
             expected_revision=1, expected_release="v2.8.1", rollback_release="v2.8.0",
-            evidence_refs=("deployment-INC-1042",),
+            evidence_refs=("deployment-INC-1042", "deployment-records/northstar-commerce/checkout-api@v2.8.1"),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
         )
         token = token_urlsafe(32)
@@ -364,6 +364,7 @@ class CloudDeliveryTest(unittest.TestCase):
         path = f"/v1/approval-runs/{self.scope.run_id}/proposals/{proposal.action_id}"
         config = replace(
             self.worker_config, dsn=self.dsn(ROLLBACK_WORKER), rollback_executor=executor, rollback_verifier=verifier,
+            evidence_database=self.evidence.with_name("unavailable.sqlite3"),
         )
         with TestClient(create_app(self.evidence, approval_dsn=self.dsn(APPROVAL_API))) as api:
             decided = api.post(
@@ -378,7 +379,7 @@ class CloudDeliveryTest(unittest.TestCase):
             # The original worker applied the change and stopped before recording its result.
             with self.database.connect(ROLLBACK_WORKER) as connection:
                 lease = claim_task(connection, self.scope, task_id)
-                execute_queued_rollback(connection, self.scope, executor, lease)
+                execute_queued_rollback(connection, self.scope, executor, lease, evidence_database=self.evidence)
                 self.assertIsNone(get_task_result(connection, self.scope, task_id))
             self.remote.remove(original_name)
             with self.database.connect(ADMIN) as connection:

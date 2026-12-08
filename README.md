@@ -43,6 +43,8 @@ The launcher starts a disposable PostgreSQL instance, a local sign-in provider, 
 
 For proposals linked to the release ledger, the API checks the exact source record and both releases before it commits approval and queues work. If evidence is missing or differs from the proposal, the reviewer can reject the change or refresh the review after the ledger is restored.
 
+The worker checks the linked evidence again immediately before it applies the rollback. If it records a blocked delivery, restore the evidence and review a new proposal. A worker recovering an already applied rollback uses the saved receipt. When running the API and worker separately, configure the release ledger on each with `ENTERPRISEOPS_EVIDENCE_DB`. The one-shot worker also accepts `--evidence-db`.
+
 ### Read deployment evidence from the local service
 
 With Python 3.14, run these commands from the repository root in one terminal.

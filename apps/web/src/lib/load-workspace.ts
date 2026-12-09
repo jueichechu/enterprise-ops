@@ -1,4 +1,5 @@
 import type { paths } from "@/contracts/schema";
+import { fetchApi } from "./api-transport";
 import { deploymentSchema } from "./deployment-evidence";
 import { fixtureInvestigationProvider } from "./fixture-investigations";
 import type { FixtureWorkspace, InvestigationFixture } from "./investigation-provider";
@@ -13,9 +14,7 @@ async function loadDeployment(baseUrl: string, fixture: InvestigationFixture): P
     const path = deploymentRoute
       .replace("{customerId}", encodeURIComponent(customer.id))
       .replace("{incidentId}", encodeURIComponent(incident.id));
-    const response = await fetch(new URL(path, baseUrl), {
-      cache: "no-store",
-      redirect: "error",
+    const response = await fetchApi(new URL(baseUrl), path, {
       signal: AbortSignal.timeout(2000),
     });
     if (!response.ok) throw new Error("Evidence service read failed.");

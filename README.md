@@ -40,10 +40,13 @@ To enable sign-in, supply the following settings when you run the image. Use an 
 | Runtime setting | Purpose |
 |---|---|
 | `ENTERPRISEOPS_API_URL` | Base URL of the configured review API |
+| `ENTERPRISEOPS_API_AUTH` | Set to `cloud-run` for a private Cloud Run API |
 | `ENTERPRISEOPS_WEB_ORIGIN` | Dashboard origin seen by the browser |
 | `ENTERPRISEOPS_OIDC_ISSUER` and `ENTERPRISEOPS_OIDC_AUDIENCE` | Issuer and web client ID that match the API configuration |
 | `ENTERPRISEOPS_OIDC_AUTHORIZATION_URL` and `ENTERPRISEOPS_OIDC_TOKEN_URL` | Authorization and token endpoints for that client |
 | `ENTERPRISEOPS_OIDC_CLIENT_SECRET` | Client secret supplied at runtime |
+
+With `ENTERPRISEOPS_API_AUTH=cloud-run`, set `ENTERPRISEOPS_API_URL` to the receiving service's canonical HTTPS URL. Give the dashboard's attached service account Cloud Run Invoker on that service. The dashboard gets a service ID token from Cloud Run metadata, sends it in `X-Serverless-Authorization`, and keeps the signed-in review credential in `Authorization`. The local launcher runs with the authentication setting unset. [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
 
 ### Run the signed-in local demo
 

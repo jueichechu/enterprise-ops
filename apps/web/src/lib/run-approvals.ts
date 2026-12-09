@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { fetchApi } from "./api-transport";
 import { deploymentSchema } from "./deployment-evidence";
 
 const uuid = z.uuid();
@@ -102,12 +103,10 @@ async function request<T>(
   if (!path) return { ok: false, reason: "missing" };
   if (!token || (!identity && !approvalToken.safeParse(token).success)) return { ok: false, reason: "session" };
   try {
-    const response = await fetch(new URL(path, service), {
+    const response = await fetchApi(service, path, {
       method,
       body: body ? JSON.stringify(body) : undefined,
       headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
-      cache: "no-store",
-      redirect: "error",
       signal: AbortSignal.timeout(7000),
     });
     if (!response.ok) {

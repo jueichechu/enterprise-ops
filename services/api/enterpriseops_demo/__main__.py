@@ -25,13 +25,13 @@ from psycopg.conninfo import make_conninfo
 from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
-from enterpriseops_api.workflow_intake import RunScope, scoped_transaction
+from enterpriseops_api.workflow_intake import RunScope, bind_run_scope, scoped_transaction
 from enterpriseops_api.workflow_worker import process_delivery
 
 from .identity import CLIENT_ID, ISSUER, provider
 
 API = Path(__file__).resolve().parents[1]
-WEB = API.parents[1] / "apps/web"
+WEB = API.parent.parent / "apps/web"
 NEXT = WEB / "node_modules/next/dist/bin/next"
 
 
@@ -109,7 +109,9 @@ def provision(dsn) -> list[DemoRun]:
     return [run for run, _, _ in runs]
 
 
-def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, RollbackProposal]:
+def provision_scenario(
+    admin, scenario: Scenario, *, reviewer_identity: tuple[str, str] | None = None,
+) -> tuple[DemoRun, UUID, RollbackProposal]:
     scope = RunScope(scenario.tenant, "demo", uuid4())
     proposer, reviewer, executor, verifier = (uuid4() for _ in range(4))
     proposal = RollbackProposal(
@@ -119,6 +121,7 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
                        deployment_record_id(scenario.tenant, scenario.service, scenario.current_release)),
         expires_at=datetime.now(timezone.utc) + timedelta(hours=8),
     )
+    bind_run_scope(admin, scope)
     admin.execute(
         """INSERT INTO enterpriseops_workflow.simulator_deployments
                   (tenant_id, environment, run_id, service_id, release, rollback_release,
@@ -135,13 +138,14 @@ def provision_scenario(admin, scenario: Scenario) -> tuple[DemoRun, UUID, Rollba
                 (proposer, "propose"), (reviewer, "approve"), (executor, "execute"), (verifier, "verify"),
             )],
         )
+        memberships = [(ISSUER, scenario.tenant, reviewer), (ISSUER, scenario.tenant + "-proposer", proposer)]
+        if reviewer_identity is not None:
+            memberships = [(*reviewer_identity, reviewer)]
         cursor.executemany(
             """INSERT INTO enterpriseops_workflow.identity_run_memberships
                       (issuer, subject, tenant_id, environment, run_id, principal_id)
                VALUES (%s, %s, %s, %s, %s, %s)""",
-            [(ISSUER, subject, *scope.key, principal) for subject, principal in (
-                (scenario.tenant, reviewer), (scenario.tenant + "-proposer", proposer),
-            )],
+            [(issuer, subject, *scope.key, principal) for issuer, subject, principal in memberships],
         )
     return DemoRun(scope, proposal.action_id, executor, verifier), proposer, proposal
 

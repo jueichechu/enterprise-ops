@@ -107,3 +107,9 @@ variable "dashboard_public" {
   type        = bool
   default     = false
 }
+
+variable "deletion_protection" {
+  description = "Protect both services from Terraform deletion. Disable for a disposable rehearsal with a planned teardown."
+  type        = bool
+  default     = true
+}

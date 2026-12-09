@@ -4,6 +4,8 @@ This Terraform configuration defines two Cloud Run services in one Google Cloud 
 
 ## Deployment inputs
 
+The [disposable foundation](../cloud-foundation/README.md) prepares the regional subnet, private database and image repository for a time-limited rehearsal.
+
 - Use an existing project with the Cloud Run, Compute Engine, IAM, Secret Manager and Artifact Registry APIs enabled. Supply the two Linux amd64 images from `apps/web` and `services/api` as Artifact Registry references pinned by digest. An image in a different project needs an appropriate reader grant for the deployment project's Cloud Run service agent. [Deploy container images](https://docs.cloud.google.com/run/docs/deploying)
 - Select an existing subnet in the services' project and region with Private Google Access. The dashboard routes all egress through this subnet. Check routes to `run.app` and outbound HTTPS to the token endpoint, using Cloud NAT or another approved egress path as needed. The API uses private-range egress for its PostgreSQL connection and needs access to the provider's JWKS URL. [Cloud Run private networking](https://docs.cloud.google.com/run/docs/securing/private-networking) · [Cloud Run with Cloud SQL](https://docs.cloud.google.com/sql/docs/postgres/connect-run)
 - Prepare PostgreSQL with the application migrations and separate review and session issuer logins. Supply these and the optional proposal publisher login as DSN secrets pointing to a reachable private address. The database needs the mapped sign-in principals and assigned demo runs. An existing delivery worker is required to complete queued rollbacks.

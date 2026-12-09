@@ -5,3 +5,10 @@
 enterpriseops_api/**
 !enterpriseops_api/*.py
 !enterpriseops_api/deployments.json
+!enterpriseops_demo/
+enterpriseops_demo/**
+!enterpriseops_demo/*.py
+!enterpriseops_demo/grants.sql
+!migrations/
+migrations/**
+!migrations/*.sql

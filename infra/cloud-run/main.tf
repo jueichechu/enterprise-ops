@@ -55,6 +55,7 @@ resource "google_cloud_run_v2_service" "api" {
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   invoker_iam_disabled = false
+  deletion_protection  = var.deletion_protection
 
   scaling {
     max_instance_count = 1
@@ -74,6 +75,11 @@ resource "google_cloud_run_v2_service" "api" {
 
     containers {
       image = var.images.api
+
+      resources {
+        limits   = { cpu = "1", memory = "512Mi" }
+        cpu_idle = true
+      }
 
       startup_probe {
         http_get {
@@ -127,6 +133,7 @@ resource "google_cloud_run_v2_service" "dashboard" {
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_ALL"
   invoker_iam_disabled = false
+  deletion_protection  = var.deletion_protection
 
   scaling {
     max_instance_count = 1
@@ -146,6 +153,11 @@ resource "google_cloud_run_v2_service" "dashboard" {
 
     containers {
       image = var.images.dashboard
+
+      resources {
+        limits   = { cpu = "1", memory = "512Mi" }
+        cpu_idle = true
+      }
 
       startup_probe {
         http_get {

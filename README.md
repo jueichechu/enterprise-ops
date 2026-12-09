@@ -24,6 +24,27 @@ npm --prefix apps/web run dev
 
 Open [EnterpriseOps](http://127.0.0.1:3001/). The sample workspace has two fictional customers. Review the evidence, then approve or reject a simulated rollback. Reloading the page resets the sample workspace.
 
+### Run the packaged dashboard
+
+Build the Linux x86-64 image and start the sample workspace on your local machine.
+
+```bash
+docker build --platform linux/amd64 -t enterpriseops-web:local apps/web
+docker run --rm -p 127.0.0.1:3001:8080 enterpriseops-web:local
+```
+
+Open [the dashboard](http://localhost:3001/). The container uses a non-root user, serves its own assets, and listens on the runtime `PORT` with a default of `8080`. The `/health` endpoint checks whether the dashboard process is responding. [Next.js standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output) · [Cloud Run container contract](https://docs.cloud.google.com/run/docs/container-contract)
+
+To enable sign-in, supply the following settings when you run the image. Use an API and identity provider reachable from the dashboard and register the dashboard origin plus `/auth/review/callback` as the exact callback URL.
+
+| Runtime setting | Purpose |
+|---|---|
+| `ENTERPRISEOPS_API_URL` | Base URL of the configured review API |
+| `ENTERPRISEOPS_WEB_ORIGIN` | Dashboard origin seen by the browser |
+| `ENTERPRISEOPS_OIDC_ISSUER` and `ENTERPRISEOPS_OIDC_AUDIENCE` | Issuer and web client ID that match the API configuration |
+| `ENTERPRISEOPS_OIDC_AUTHORIZATION_URL` and `ENTERPRISEOPS_OIDC_TOKEN_URL` | Authorization and token endpoints for that client |
+| `ENTERPRISEOPS_OIDC_CLIENT_SECRET` | Client secret supplied at runtime |
+
 ### Run the signed-in local demo
 
 Use Node.js 22.12 or later, Python 3.14, and PostgreSQL 18 server tools (`initdb` and `pg_ctl`) on your PATH. From the repository root, run these commands as a regular macOS or Linux user.

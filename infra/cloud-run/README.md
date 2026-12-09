@@ -9,13 +9,35 @@ This Terraform configuration defines two Cloud Run services in one Google Cloud 
 - Prepare PostgreSQL with the application migrations and separate review and session issuer logins. Supply these and the optional proposal publisher login as DSN secrets pointing to a reachable private address. The database needs the mapped sign-in principals and assigned demo runs. An existing delivery worker is required to complete queued rollbacks.
 - Prepare a confidential web sign-in client and store its client secret in Secret Manager. Supply only secret IDs and enabled numeric versions to Terraform. Keep real deployment inputs and Terraform state outside the source tree. [Cloud Run with Secret Manager](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
 
-Copy [deployment.tfvars.example](deployment.tfvars.example) outside the repository and replace its example values. The `dashboard_origin` output uses Cloud Run's deterministic HTTPS URL. Register `review_callback_uri` exactly on the sign-in client. It has this form. [Cloud Run service URLs](https://docs.cloud.google.com/run/docs/triggering/https-request)
+Save a copy of the [example variable file](deployment.tfvars.json.example) as `deployment.tfvars.json` outside the repository and replace its example values. Use it with Terraform's `-var-file` option and the preflight command below. The `dashboard_origin` output uses Cloud Run's deterministic HTTPS URL. Register `review_callback_uri` exactly on the sign-in client. It has this form. [Cloud Run service URLs](https://docs.cloud.google.com/run/docs/triggering/https-request)
 
 ```text
 https://NAME-dashboard-PROJECT_NUMBER.REGION.run.app/auth/review/callback
 ```
 
 `dashboard_invokers` grants access to named callers with Cloud Run IAM credentials. For ordinary browser sign-in directly at that URL, `dashboard_public = true` adds public Cloud Run invocation to the dashboard only. Use it when the dashboard is approved for browser exposure. Assigned work still requires application sign-in and scoped review access; sample views and the health route are reachable without application sign-in. [Cloud Run public access](https://docs.cloud.google.com/run/docs/authenticating/public)
+
+## Read-only deployment preflight
+
+Run from the repository root with Python 3.10+ and an authenticated `gcloud` session that can read deployment metadata. Start with the project inventory, then check the selected inputs once you have a deployment variable file. Use a freshly downloaded Google Web application client export kept outside the repository.
+
+```bash
+python3 infra/cloud-run/preflight.py --project PROJECT_ID --region REGION
+python3 infra/cloud-run/preflight.py \
+  --vars /private/path/deployment.tfvars.json \
+  --oauth-client /private/path/google-web-client.json
+```
+
+The preflight reports disabled APIs, checks Private Google Access and the `/26` minimum subnet size, finds both pinned image versions, and checks whether the named secret versions are enabled. It compares the exact callback with the supplied client export. It reads Secret Manager metadata without accessing secret payloads. [Direct VPC subnet sizing](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc#ip_address_allocation) · [Secret version metadata](https://docs.cloud.google.com/sdk/gcloud/reference/secrets/versions/describe)
+
+With the API dependencies installed, run the PostgreSQL preflight from a host that can reach the database. Set `ENTERPRISEOPS_APPROVALS_DSN` and `ENTERPRISEOPS_SESSION_ISSUER_DSN` in that process's environment. Include `ENTERPRISEOPS_PROPOSALS_DSN` if the deployment enables replacement proposals. The probe uses read-only transactions to check the migration `0009` schema marker, separate logins, and selected effective grants and denials without printing connection details.
+
+```bash
+cd services/api
+python -m enterpriseops_api.db_preflight
+```
+
+Before using the deployed dashboard for a review, verify subnet egress to the token endpoint, PostgreSQL reachability from Cloud Run, and a browser sign-in with an assigned reviewer.
 
 ## Local verification
 

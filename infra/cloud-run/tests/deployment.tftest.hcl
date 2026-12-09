@@ -4,7 +4,10 @@ mock_provider "google" {
   }
 
   mock_data "google_compute_subnetwork" {
-    defaults = { private_ip_google_access = true }
+    defaults = {
+      private_ip_google_access = true
+      ip_cidr_range            = "10.100.0.0/24"
+    }
   }
 }
 

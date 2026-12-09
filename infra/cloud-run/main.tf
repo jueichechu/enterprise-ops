@@ -189,6 +189,11 @@ resource "google_cloud_run_v2_service" "dashboard" {
       condition     = data.google_compute_subnetwork.services.private_ip_google_access
       error_message = "Enable Private Google Access on the dashboard subnet so requests to the internal API route through the VPC."
     }
+
+    precondition {
+      condition     = can(cidrhost(data.google_compute_subnetwork.services.ip_cidr_range, 63))
+      error_message = "Use a subnet with a /26 or larger IPv4 range for Cloud Run Direct VPC egress."
+    }
   }
 
   depends_on = [

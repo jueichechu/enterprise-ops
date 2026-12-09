@@ -24,3 +24,5 @@ terraform -chdir=infra/cloud-foundation test
 ## Teardown
 
 Use the same project, region, variable files and recorded states. Remove app services and their bindings first, then any temporary build resources and the foundation. The foundation removes the initializer job and its role grants before the private database endpoint and credentials. Confirm live absence of both services, the job, the database, forwarding rule, NAT, reserved addresses, subnet, VPC, image repository, and per-run secrets. Remove the hosted callback if it was added to a pre-existing client. Project-level API enablement and provider-managed logs may persist.
+
+Cloud Run can keep an internal address reservation for one to two hours after its services or jobs are deleted. If that reservation blocks subnet deletion, verify that the database, NAT, and other temporary resources are gone, then retry subnet and VPC deletion after Cloud Run releases the address. [Cloud Run subnet deletion](https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc#ip_address_allocation)

@@ -13,9 +13,9 @@ RUN ENTERPRISEOPS_BUILD_STANDALONE=1 npm run build
 
 FROM base AS runtime
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=8080
-COPY --from=build /app/.next/standalone ./
-COPY --from=build /app/.next/static ./.next/static
-COPY --from=build /app/public ./public
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
 RUN mkdir -p .next/cache && chown node:node .next/cache
 USER node
 EXPOSE 8080

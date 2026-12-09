@@ -48,6 +48,8 @@ To enable sign-in, supply the following settings when you run the image. Use an 
 
 With `ENTERPRISEOPS_API_AUTH=cloud-run`, set `ENTERPRISEOPS_API_URL` to the receiving service's canonical HTTPS URL. Give the dashboard's attached service account Cloud Run Invoker on that service. The dashboard gets a service ID token from Cloud Run metadata, sends it in `X-Serverless-Authorization`, and keeps the signed-in review credential in `Authorization`. The local launcher runs with the authentication setting unset. [Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)
 
+The Terraform configuration defines the dashboard and internal API, their runtime identities, and the exact sign-in callback. See the deployment inputs and local plan checks. [Cloud Run configuration](infra/cloud-run/README.md)
+
 ### Run the signed-in local demo
 
 Use Node.js 22.12 or later, Python 3.14, and PostgreSQL 18 server tools (`initdb` and `pg_ctl`) on your PATH. From the repository root, run these commands as a regular macOS or Linux user.

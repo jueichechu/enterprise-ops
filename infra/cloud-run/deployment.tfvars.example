@@ -1,0 +1,26 @@
+project_id  = "example-ops-dev"
+region      = "us-west1"
+subnet_name = "cloud-run-west"
+
+images = {
+  dashboard = "us-west1-docker.pkg.dev/example-ops-dev/containers/dashboard@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+  api       = "us-west1-docker.pkg.dev/example-ops-dev/containers/api@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+}
+
+oidc = {
+  issuer            = "https://accounts.google.com"
+  client_id         = "example-client.apps.googleusercontent.com"
+  authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
+  token_url         = "https://oauth2.googleapis.com/token"
+  jwks_url          = "https://www.googleapis.com/oauth2/v3/certs"
+}
+
+secrets = {
+  oidc_client = { secret = "dashboard-oidc-client", version = "1" }
+  approvals   = { secret = "api-approvals-dsn", version = "1" }
+  issuer      = { secret = "api-issuer-dsn", version = "1" }
+  proposals   = { secret = "api-proposals-dsn", version = "1" }
+}
+
+dashboard_invokers = ["user:operator@example.com"]
+dashboard_public   = false

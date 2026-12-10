@@ -75,6 +75,8 @@ After correcting the ledger, sign in as the assigned proposer and select **Publi
 
 For an existing deployment, apply [migration 0009](services/api/migrations/0009_replacement_target.sql) and set `ENTERPRISEOPS_PROPOSALS_DSN` on the API to a separate proposer role. Use the `demo_proposer` grants in the [local permission setup](services/api/enterpriseops_demo/grants.sql) as a reference and assign `propose` permission to the intended principal for that run.
 
+The [incident runtime walkthrough](services/incident/README.md) records the evidence check, approval, and verified outcome for one proposal version. The changed-runbook scenario also records an escalation.
+
 #### Demonstrate a blocked rollback and recovery
 
 From `services/api`, start the signed-in demo in this mode.

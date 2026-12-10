@@ -13,10 +13,12 @@ from .gcs_runbooks import (
 )
 
 
-from .runbook_policy import Reader, Sources
+from .runbook_policy import Reader, Sources, runbook_reference
 
 
 class RunbookView(BaseModel):
+    proposal_fingerprint: str
+    evidence_reference: str
     incident_id: str
     origin: Literal["gcs", "synthetic"]
     evidence: RunbookEvidence
@@ -55,6 +57,7 @@ def create_runbook_router(dsn: str, sources: Sources, reader: Reader = read_conf
             raise approval_error(409, "The investigation changed during retrieval.")
         if (evidence.version.bucket, evidence.version.name) != (source.bucket, source.object_name):
             raise approval_error(503, "The returned runbook did not match its source.")
-        return RunbookView(incident_id=incident, origin=origin, evidence=evidence)
+        return RunbookView(proposal_fingerprint=binding[0], evidence_reference=runbook_reference(evidence),
+                           incident_id=incident, origin=origin, evidence=evidence)
 
     return router

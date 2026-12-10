@@ -1,0 +1,178 @@
+"""Advance a checkpointed incident review from the current authorized business state."""
+import argparse
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+import sys
+import time
+from typing import TypedDict
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+from langsmith import tracing_context
+import psycopg
+from psycopg.rows import dict_row
+
+
+class IncidentState(TypedDict):
+    status: str
+    events: list[dict[str, str]]
+    release_reference: str
+    runbook_reference: str
+    task_id: str
+
+
+def event(state: IncidentState, status: str, reason: str) -> IncidentState:
+    events = state["events"]
+    if not events or (events[-1]["status"], events[-1]["reason"]) != (status, reason):
+        events = [*events, {"status": status, "reason": reason, "at": datetime.now(timezone.utc).isoformat()}]
+    return {**state, "status": status, "events": events}
+
+
+def incident_graph(client, path, fingerprint, saver):
+    def observe(state):
+        view = client.get(path).raise_for_status().json()
+        if view["fingerprint"] != fingerprint:
+            return event(state, "escalated", "proposal_replaced")
+        delivery = view["delivery"]
+        decision = view["decision"]
+        if decision and decision["decision"] == "approved" and decision.get("task_id"):
+            state = dict(state, task_id=decision["task_id"])
+            if state["status"] != "awaiting_worker":
+                state = event(state, "awaiting_worker", "approval_recorded")
+        if delivery and delivery["outcome"] == "verified":
+            verification = delivery["verification"] or {}
+            if (decision and decision["decision"] == "approved" and decision["task_id"]
+                    and verification.get("healthy") is True and
+                    verification.get("observed_release") == view["proposal"]["rollback_release"] and
+                    verification.get("observed_revision") == view["proposal"]["expected_revision"] + 1):
+                return event(state, "resolved", "simulator_recovery_verified")
+            return event(state, "escalated", "verification_inconsistent")
+        if delivery and delivery["outcome"] not in {"processing", "queued"}:
+            return event(state, "escalated", delivery.get("reason_code") or delivery["outcome"])
+        if decision:
+            if decision["decision"] == "rejected" or decision["revoked_at"]:
+                return event(state, "stopped", "decision_rejected_or_revoked")
+            return event(state, "awaiting_worker", "approval_recorded")
+        if datetime.fromisoformat(view["proposal"]["expires_at"]) <= datetime.now(timezone.utc):
+            return event(state, "escalated", "proposal_expired")
+        if view.get("runbook_block"):
+            return event(state, "escalated", "runbook_verification_failed")
+        if view.get("release_evidence_blocked"):
+            return event(state, "escalated", "release_verification_failed")
+        return {"status": "collect_evidence"}
+
+    def collect_evidence(state):
+        release_response = client.get(path + "/release-evidence")
+        if release_response.status_code == 503:
+            return event(state, "escalated", "release_verification_unavailable")
+        release = release_response.raise_for_status().json()
+        if not release or release["proposal_fingerprint"] != fingerprint:
+            return event(state, "escalated", "release_missing_or_changed")
+        book_response = client.get(path + "/runbook")
+        if book_response.status_code in (404, 409, 503):
+            return event(state, "escalated", "runbook_missing_or_changed")
+        book = book_response.raise_for_status().json()
+        current = client.get(path).raise_for_status().json()
+        if (not book or current["fingerprint"] != fingerprint or book["proposal_fingerprint"] != fingerprint
+                or book["evidence_reference"] not in current["proposal"]["evidence_refs"]):
+            return event(state, "escalated", "runbook_missing_or_changed")
+        if current["decision"]:
+            return {"status": "observe"}
+        ready = event(state, "awaiting_review", "deployment_and_runbook_verified")
+        ready["release_reference"] = release["evidence"]["sourceRecordId"]
+        ready["runbook_reference"] = book["evidence_reference"]
+        return ready
+
+    def await_change(state):
+        interrupt({"status": state["status"]})
+        return {}
+
+    graph = StateGraph(IncidentState)
+    graph.add_node("observe", observe)
+    graph.add_node("await_change", await_change)
+    graph.add_node("collect_evidence", collect_evidence)
+    graph.add_edge(START, "observe")
+    def next_node(state):
+        if state["status"] in ("collect_evidence", "observe"):
+            return state["status"]
+        if state["status"] in ("awaiting_review", "awaiting_worker"):
+            return "await_change"
+        return END
+
+    graph.add_conditional_edges("observe", next_node)
+    graph.add_conditional_edges("collect_evidence", next_node)
+    graph.add_edge("await_change", "observe")
+    return graph.compile(checkpointer=saver)
+
+
+def advance(origin, token, dsn, run_id, action_id):
+    url = urlsplit(origin)
+    if (url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
+            or not url.hostname or not (url.scheme == "https" or
+            (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
+        raise ValueError("Configure an HTTPS API origin or loopback development origin.")
+    path = f"/v1/approval-runs/{run_id}/proposals/{action_id}"
+    with httpx.Client(base_url=origin, headers={"Authorization": f"Bearer {token}"},
+                      follow_redirects=False, trust_env=False, timeout=8) as client:
+        # Authenticate even on terminal replay. Derive the checkpoint scope from the API.
+        view = client.get(path).raise_for_status().json()
+        scope = [origin.rstrip("/"), view["tenant_id"], view["environment"], str(run_id), str(action_id), view["fingerprint"]]
+        thread = sha256(json.dumps(scope).encode()).hexdigest()
+        config = {"configurable": {"thread_id": thread}}
+        with psycopg.connect(dsn, autocommit=True, prepare_threshold=0, row_factory=dict_row) as conn:
+            conn.execute("SET lock_timeout = '5s'")
+            conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (thread,))
+            graph = incident_graph(client, path, view["fingerprint"], PostgresSaver(conn))
+            previous = graph.get_state(config)
+            if not previous.values:
+                graph.invoke({"status": "started", "events": []}, config)
+            elif previous.next:
+                resume = Command(resume=True) if any(task.interrupts for task in previous.tasks) else None
+                graph.invoke(resume, config)
+            result = graph.get_state(config).values
+            current = client.get(path).raise_for_status().json()
+            if current["fingerprint"] != view["fingerprint"]:
+                raise ValueError("Proposal changed; advance the current version.")
+            return {"trace_id": thread, "run_id": str(run_id), "action_id": str(action_id),
+                    "fingerprint": view["fingerprint"], **result}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["setup", "advance", "watch"])
+    parser.add_argument("--run-id", type=UUID)
+    parser.add_argument("--action-id", type=UUID)
+    args = parser.parse_args()
+    try:
+        dsn = os.environ["ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"]
+        if args.command == "setup":
+            with PostgresSaver.from_conn_string(dsn) as saver:
+                saver.setup()
+            return
+        if not args.run_id or not args.action_id:
+            parser.error("advance requires --run-id and --action-id")
+        previous = None
+        while True:
+            result = advance(os.environ["ENTERPRISEOPS_API_URL"], os.environ["ENTERPRISEOPS_REVIEW_TOKEN"],
+                             dsn, args.run_id, args.action_id)
+            if result != previous:
+                print(json.dumps(result), flush=True)
+            if args.command != "watch" or result["status"] not in ("awaiting_review", "awaiting_worker"):
+                break
+            previous = result
+            time.sleep(3)
+    except httpx.HTTPStatusError as error:
+        sys.exit(f"Incident API returned HTTP {error.response.status_code}.")
+    except (httpx.RequestError, psycopg.Error, KeyError, ValueError):
+        sys.exit("Could not advance the authorized incident. Check API access and checkpoint configuration.")
+
+
+if __name__ == "__main__":
+    with tracing_context(enabled=False):
+        main()

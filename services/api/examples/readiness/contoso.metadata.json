@@ -1,0 +1,23 @@
+{
+  "tableReference": {
+    "projectId": "example-ops-dev",
+    "datasetId": "contoso",
+    "tableId": "retail_daily"
+  },
+  "etag": "synthetic-v1",
+  "type": "TABLE",
+  "schema": {
+    "fields": [
+      {
+        "name": "account_key",
+        "type": "STRING",
+        "mode": "REQUIRED"
+      },
+      {
+        "name": "recorded_at",
+        "type": "STRING",
+        "mode": "NULLABLE"
+      }
+    ]
+  }
+}

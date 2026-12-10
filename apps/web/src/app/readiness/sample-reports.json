@@ -1,0 +1,88 @@
+[
+  {
+    "tenant": "northstar-commerce",
+    "environment": "demo",
+    "source": "synthetic",
+    "observed_at": "2026-12-10T01:55:26.462871+00:00",
+    "table": {
+      "projectId": "example-ops-dev",
+      "datasetId": "northstar",
+      "tableId": "checkout_daily"
+    },
+    "etag": "synthetic-v1",
+    "schema_ready": true,
+    "checks": [
+      {
+        "check": "table_kind",
+        "expected": "TABLE",
+        "observed": "TABLE",
+        "passed": true,
+        "remediation": null
+      },
+      {
+        "check": "customer (customer_id)",
+        "expected": "STRING REQUIRED",
+        "observed": "STRING REQUIRED",
+        "passed": true,
+        "remediation": null
+      },
+      {
+        "check": "event_time (event_time)",
+        "expected": "TIMESTAMP REQUIRED",
+        "observed": "TIMESTAMP REQUIRED",
+        "passed": true,
+        "remediation": null
+      },
+      {
+        "check": "time_partition_column",
+        "expected": "event_time",
+        "observed": "event_time",
+        "passed": true,
+        "remediation": null
+      }
+    ]
+  },
+  {
+    "tenant": "contoso-retail",
+    "environment": "demo",
+    "source": "synthetic",
+    "observed_at": "2026-12-10T01:55:26.463282+00:00",
+    "table": {
+      "projectId": "example-ops-dev",
+      "datasetId": "contoso",
+      "tableId": "retail_daily"
+    },
+    "etag": "synthetic-v1",
+    "schema_ready": false,
+    "checks": [
+      {
+        "check": "table_kind",
+        "expected": "TABLE",
+        "observed": "TABLE",
+        "passed": true,
+        "remediation": null
+      },
+      {
+        "check": "customer (account_key)",
+        "expected": "STRING REQUIRED",
+        "observed": "STRING REQUIRED",
+        "passed": true,
+        "remediation": null
+      },
+      {
+        "check": "event_time (recorded_at)",
+        "expected": "TIMESTAMP REQUIRED",
+        "observed": "STRING NULLABLE",
+        "passed": false,
+        "remediation": "Provide recorded_at with the required type and mode, or correct the mapping."
+      },
+      {
+        "check": "time_partition_column",
+        "expected": "recorded_at",
+        "observed": null,
+        "passed": false,
+        "remediation": "Check the table's time partition column before running historical queries."
+      }
+    ]
+  }
+]

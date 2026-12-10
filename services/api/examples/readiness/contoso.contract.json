@@ -1,0 +1,22 @@
+{
+  "tenant": "contoso-retail",
+  "environment": "demo",
+  "table": {
+    "projectId": "example-ops-dev",
+    "datasetId": "contoso",
+    "tableId": "retail_daily"
+  },
+  "fields": {
+    "customer": {
+      "column": "account_key",
+      "type": "STRING",
+      "mode": "REQUIRED"
+    },
+    "event_time": {
+      "column": "recorded_at",
+      "type": "TIMESTAMP",
+      "mode": "REQUIRED"
+    }
+  },
+  "partition_field": "recorded_at"
+}

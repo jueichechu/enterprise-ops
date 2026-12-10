@@ -188,3 +188,15 @@ cd services/api
 The planned stack uses Next.js and TypeScript for the web application, Python and FastAPI for backend services, PostgreSQL with pgvector for durable state and retrieval, and Redis for scoped caching and rate limits. The target deployment is Google Cloud.
 
 The demonstration will use project-owned source integrations with synthetic customer data. Application services will enforce authorization and require approval of the exact proposed change before executing it in a simulator. Verification will check the resulting simulator state.
+
+### Assess BigQuery schema readiness
+
+Open **Data Readiness** in the dashboard and switch customers to inspect the two recorded synthetic reports. Northstar passes its schema contract. Contoso needs a typed event timestamp and time partitioning. Expand a check to inspect its expected and observed values.
+
+From `services/api`, run the same assessment against example metadata with the API dependencies installed.
+
+```bash
+python -m enterpriseops_api.bigquery_readiness examples/readiness/contoso.contract.json --synthetic examples/readiness/contoso.metadata.json
+```
+
+For a live read, supply an operator-configured contract and omit `--synthetic`. Application Default Credentials need permission to read metadata on the selected table. The command reads the exact table schema and ETag and submits no query jobs. Exit codes are 0 for a passing contract, 1 for failed checks and 2 for an input or read failure. Row freshness and data quality require separate evidence. [BigQuery table metadata](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/tables/get)

@@ -14,7 +14,7 @@ import { useWorkspace } from "./workspace";
 const navigation = [
   { label: "Overview", Icon: IconHome },
   { label: "Incidents", Icon: IconAlertTriangle, href: "/incidents" },
-  { label: "Data Readiness", Icon: IconDatabase },
+  { label: "Data Readiness", Icon: IconDatabase, href: "/readiness" },
   { label: "Integrations", Icon: IconPlug },
   { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs" },
   { label: "Approvals", Icon: IconCheckbox, href: "/approvals" },

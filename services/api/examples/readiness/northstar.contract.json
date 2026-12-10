@@ -1,0 +1,22 @@
+{
+  "tenant": "northstar-commerce",
+  "environment": "demo",
+  "table": {
+    "projectId": "example-ops-dev",
+    "datasetId": "northstar",
+    "tableId": "checkout_daily"
+  },
+  "fields": {
+    "customer": {
+      "column": "customer_id",
+      "type": "STRING",
+      "mode": "REQUIRED"
+    },
+    "event_time": {
+      "column": "event_time",
+      "type": "TIMESTAMP",
+      "mode": "REQUIRED"
+    }
+  },
+  "partition_field": "event_time"
+}

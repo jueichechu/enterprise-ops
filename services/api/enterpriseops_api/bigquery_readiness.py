@@ -46,17 +46,30 @@ class FreshnessPolicy(BaseModel):
     max_bytes_billed: Annotated[int, Field(ge=1, le=100 * 1024 * 1024)]
 
 
+class KeyCounts(BaseModel):
+    rows: Annotated[int, Field(ge=0)]
+    missing: Annotated[int, Field(ge=0)]
+    duplicates: Annotated[int, Field(ge=0)]
+
+    @model_validator(mode="after")
+    def valid_counts(self):
+        if self.missing + self.duplicates > self.rows or (self.duplicates and self.missing + self.duplicates == self.rows):
+            raise ValueError("Inconsistent key counts.")
+        return self
+
+
 class Observation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     checked_at: AwareDatetime
     latest_at: AwareDatetime | None
+    key_counts: KeyCounts | None = None
     query_job: Text | None = None
     bytes_processed: Annotated[int, Field(ge=0)] | None = None
 
 
 class SyntheticRows(BaseModel):
     checked_at: AwareDatetime
-    rows: Annotated[list[dict[Identifier, AwareDatetime | None]], Field(max_length=1000)]
+    rows: Annotated[list[dict[Identifier, str | None]], Field(max_length=1000)]
 
 
 class Contract(BaseModel):
@@ -68,6 +81,7 @@ class Contract(BaseModel):
     fields: Annotated[dict[Identifier, ColumnRequirement], Field(min_length=1, max_length=100)]
     partition_field: Identifier | None = None
     freshness: FreshnessPolicy | None = None
+    unique_key: Identifier | None = None
 
     @model_validator(mode="after")
     def unique_mappings(self):
@@ -78,6 +92,10 @@ class Contract(BaseModel):
             mapping = self.fields.get(self.freshness.field)
             if not mapping or mapping.type != "TIMESTAMP" or mapping.mode == "REPEATED":
                 raise ValueError("Freshness requires a mapped scalar TIMESTAMP field.")
+        if self.unique_key:
+            key = self.fields.get(self.unique_key)
+            if not self.freshness or not key or key.type != "STRING" or key.mode == "REPEATED":
+                raise ValueError("Key checks require a freshness window and a mapped scalar STRING key.")
         return self
 
 
@@ -145,6 +163,14 @@ def freshness_column(contract: Contract, metadata: Metadata) -> str | None:
                  and field.mode != "REPEATED"), None)
 
 
+def key_column(contract: Contract, metadata: Metadata) -> str | None:
+    if not contract.unique_key:
+        return None
+    name = contract.fields[contract.unique_key].column
+    return next((name for field in metadata.table_schema.fields if field.name.casefold() == name.casefold()
+                 and field.type == "STRING" and field.mode != "REPEATED"), None)
+
+
 def query_freshness(client: Session, contract: Contract, metadata: Metadata, project: str,
                     *, dry_run: bool = False) -> Observation | int:
     column = freshness_column(contract, metadata)
@@ -157,13 +183,25 @@ def query_freshness(client: Session, contract: Contract, metadata: Metadata, pro
     since = checked - timedelta(minutes=2 * policy.max_age_minutes)
     ref = contract.table
     table = f"{ref.projectId}.{ref.datasetId}.{ref.tableId}"
-    query = f"SELECT STRING(MAX(`{column}`), 'UTC') AS latest_at FROM `{table}` WHERE `{column}` >= @since"
+    projections = [f"STRING(MAX(`{column}`), 'UTC') AS latest_at"]
+    key = key_column(contract, metadata)
+    parameters = [{"name": "since", "parameterType": {"type": "TIMESTAMP"},
+                   "parameterValue": {"value": since.isoformat()}}]
+    if key:
+        in_window = f"`{column}` <= @checked"
+        parameters.append({"name": "checked", "parameterType": {"type": "TIMESTAMP"},
+                           "parameterValue": {"value": checked.isoformat()}})
+        normalized = f"NULLIF(TRIM(`{key}`), '')"
+        present_key = f"IF({in_window}, {normalized}, NULL)"
+        projections.extend([f"COUNTIF({in_window}) AS row_count",
+                            f"COUNTIF({in_window} AND {normalized} IS NULL) AS missing_keys",
+                            f"COUNT({present_key}) - COUNT(DISTINCT {present_key}) AS duplicate_keys"])
+    query = f"SELECT {', '.join(projections)} FROM `{table}` WHERE `{column}` >= @since"
     body = {
         "query": query, "useLegacySql": False, "useQueryCache": False, "dryRun": dry_run,
         "maxResults": 1, "maximumBytesBilled": str(policy.max_bytes_billed),
         "timeoutMs": 8000, "jobTimeoutMs": "8000", "requestId": str(uuid4()),
-        "parameterMode": "NAMED", "queryParameters": [{"name": "since", "parameterType": {"type": "TIMESTAMP"},
-                                                      "parameterValue": {"value": since.isoformat()}}],
+        "parameterMode": "NAMED", "queryParameters": parameters,
     }
     with client.post(f"https://bigquery.googleapis.com/bigquery/v2/projects/{project}/queries", json=body,
                      allow_redirects=False, timeout=(3, 12), stream=True) as response:
@@ -179,15 +217,20 @@ def query_freshness(client: Session, contract: Contract, metadata: Metadata, pro
         raise ValueError("BigQuery did not return a completed freshness observation.")
     try:
         row, = result["rows"]
-        cell, = row["f"]
-        value = cell["v"]
+        values = [cell["v"] for cell in row["f"]]
+        counts = None
+        if key:
+            value, rows, missing, duplicates = values
+            counts = KeyCounts(rows=rows, missing=missing, duplicates=duplicates)
+        else:
+            value, = values
         latest = None if value is None else datetime.fromisoformat(value)
     except (KeyError, ValueError, TypeError):
         raise ValueError("Invalid timestamp aggregate from BigQuery.") from None
     job = result.get("jobReference") or {}
     if not isinstance(job, dict) or job.get("projectId") != project or not job.get("jobId"):
         raise ValueError("Missing BigQuery job provenance.")
-    return Observation(checked_at=checked, latest_at=latest, query_job=f"{project}:{job['jobId']}",
+    return Observation(checked_at=checked, latest_at=latest, key_counts=counts, query_job=f"{project}:{job['jobId']}",
                        bytes_processed=processed)
 
 
@@ -220,12 +263,30 @@ def assess(contract: Contract, metadata: Metadata, *, source: Literal["live", "s
     if contract.freshness:
         policy = contract.freshness
         column = contract.fields[policy.field].column
-        if source == "synthetic" and observation is None and metadata.synthetic_rows:
+        if source == "synthetic" and observation is None and metadata.synthetic_rows and freshness_column(contract, metadata):
             fixture = metadata.synthetic_rows
             cutoff = fixture.checked_at - timedelta(minutes=2 * policy.max_age_minutes)
-            timestamps = (row.get(column) for row in fixture.rows)
-            latest_row = max((value for value in timestamps if value and value >= cutoff), default=None)
-            observation = Observation(checked_at=fixture.checked_at, latest_at=latest_row)
+            timestamps = []
+            keys = []
+            key = key_column(contract, metadata)
+            for row in fixture.rows:
+                raw = row.get(column)
+                if raw is None:
+                    continue
+                timestamp = datetime.fromisoformat(raw)
+                if timestamp.utcoffset() is None:
+                    raise ValueError("Fixture timestamps require a timezone.")
+                if timestamp >= cutoff:
+                    timestamps.append(timestamp)
+                    if key and timestamp <= fixture.checked_at:
+                        keys.append((row.get(key) or "").strip())
+            counts = None
+            if key:
+                present = [value for value in keys if value]
+                counts = KeyCounts(rows=len(keys), missing=len(keys) - len(present),
+                                   duplicates=len(present) - len(set(present)))
+            observation = Observation(checked_at=fixture.checked_at, latest_at=max(timestamps, default=None),
+                                      key_counts=counts)
         latest = observation.latest_at if observation else None
         state = "unchecked"
         if not freshness_column(contract, metadata):
@@ -244,6 +305,21 @@ def assess(contract: Contract, metadata: Metadata, *, source: Literal["live", "s
         freshness["freshness"] = {"status": state, "column": column, "max_age_minutes": policy.max_age_minutes,
                                   "checked_at": observation.checked_at.isoformat() if observation and state != "incompatible" else None,
                                   "latest_at": latest.isoformat() if latest else None}
+        if contract.unique_key:
+            counts = observation.key_counts if observation else None
+            quality_status = "unchecked"
+            if state == "incompatible" or not key_column(contract, metadata):
+                quality_status, counts = "incompatible", None
+            elif counts is not None:
+                if not counts.rows:
+                    quality_status = "empty_window"
+                elif counts.missing or counts.duplicates:
+                    quality_status = "defects"
+                else:
+                    quality_status = "passed"
+            freshness["key_quality"] = {"column": contract.fields[contract.unique_key].column,
+                                        "status": quality_status,
+                                        "counts": counts.model_dump() if counts is not None else None}
         if observation and observation.query_job:
             freshness["freshness"].update(query_job=observation.query_job, bytes_processed=observation.bytes_processed)
     return {
@@ -301,7 +377,9 @@ def main() -> int:
     except ValueError as error:
         parser.exit(2, f"{error}\n")
     print(json.dumps(report, indent=2))
-    return 0 if report["schema_ready"] and report.get("freshness", {}).get("status", "current") == "current" else 1
+    ready = (report["schema_ready"] and report.get("freshness", {}).get("status", "current") == "current"
+             and report.get("key_quality", {}).get("status", "passed") == "passed")
+    return 0 if ready else 1
 
 
 if __name__ == "__main__":

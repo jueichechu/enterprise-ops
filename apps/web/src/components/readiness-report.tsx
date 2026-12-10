@@ -12,7 +12,7 @@ const freshnessLabels: Record<string, string> = {
   unchecked: "Not measured",
 };
 
-export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at" | "freshness"> }) {
+export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at" | "freshness" | "key_quality"> }) {
   const failed = report.checks.filter(check => !check.passed);
   return <>
       <h2>{failed.length ? "Schema changes needed" : "Schema contract passed"}</h2>
@@ -38,6 +38,14 @@ export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport,
         {report.freshness.latest_at && <p>Latest row <time>{report.freshness.latest_at}</time></p>}
         {report.freshness.query_job && <p>Query <code>{report.freshness.query_job}</code> · {report.freshness.bytes_processed} bytes processed</p>}
         {report.freshness.checked_at && <p>Checked <time>{report.freshness.checked_at}</time></p>}
+      </section>}
+      {report.key_quality && <section>
+        <h3>Key quality · <code>{report.key_quality.column}</code></h3>
+        {report.key_quality.counts ? <>
+          <p>Rows in window: {report.key_quality.counts.rows} · Missing keys: {report.key_quality.counts.missing} · Duplicate rows: {report.key_quality.counts.duplicates}</p>
+          {report.key_quality.status === "defects" && <p>Repair missing keys and reconcile repeated keys before importing these rows.</p>}
+          {report.key_quality.status === "empty_window" && <p>Key quality is unknown until rows arrive.</p>}
+        </> : <p>{report.key_quality.status === "incompatible" ? "Repair the column mappings to measure key quality." : "Key quality has not been measured."}</p>}
       </section>}
       <details className="readiness-check">
         <summary>Source evidence</summary>

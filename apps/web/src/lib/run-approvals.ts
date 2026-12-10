@@ -244,6 +244,11 @@ const readinessReport = z.object({
   tenant: z.string(), environment: z.string(), source: z.enum(["live", "synthetic"]), observed_at: z.iso.datetime({ offset: true }),
   table: z.object({ projectId: z.string(), datasetId: z.string(), tableId: z.string() }),
   etag: z.string(), schema_ready: z.boolean(),
+  key_quality: z.object({
+    column: z.string(), status: z.string(),
+    counts: z.object({ rows: z.number().int().nonnegative(), missing: z.number().int().nonnegative(),
+      duplicates: z.number().int().nonnegative() }).nullable(),
+  }).optional(),
   freshness: z.object({
     status: z.string(), column: z.string(), max_age_minutes: z.number().int().positive(),
     query_job: z.string().optional(), bytes_processed: z.number().int().nonnegative().optional(),

@@ -23,5 +23,6 @@
     "field": "event_time",
     "max_age_minutes": 60,
     "max_bytes_billed": 20971520
-  }
+  },
+  "unique_key": "customer"
 }

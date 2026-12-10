@@ -73,7 +73,7 @@ class ReadinessTests(unittest.TestCase):
         metadata = Metadata.model_validate(data)
         result = {"jobComplete": True, "totalBytesProcessed": "1234",
                   "jobReference": {"projectId": "example-ops-dev", "jobId": "example"},
-                  "rows": [{"f": [{"v": "2026-12-10 11:46:00+00"}]}]}
+                  "rows": [{"f": [{"v": "2026-12-10 11:46:00+00"}, {"v": "3"}, {"v": "1"}, {"v": "1"}]}]}
         client = MagicMock(spec=Session)
         def reply(payload):
             response = Response()
@@ -83,6 +83,7 @@ class ReadinessTests(unittest.TestCase):
             client.post.return_value = response
         reply(result)
         observation = query_freshness(client, contract, metadata, "example-ops-dev")
+        self.assertEqual(observation.key_counts.model_dump(), {"rows": 3, "missing": 1, "duplicates": 1})
         self.assertEqual(observation.bytes_processed, 1234)
         self.assertEqual(observation.query_job, "example-ops-dev:example")
         request = client.post.call_args.kwargs
@@ -95,3 +96,22 @@ class ReadinessTests(unittest.TestCase):
         reply(result | {"jobComplete": False})
         with self.assertRaisesRegex(ValueError, "completed"):
             query_freshness(client, contract, metadata, "example-ops-dev")
+
+    def test_key_quality_counts_only_in_window_and_keeps_raw_keys_private(self):
+        contract, data = sample("northstar")
+        rows = data["synthetic_rows"]["rows"]
+        rows.append({"event_time": "2026-12-10T11:49:00Z", "customer_id": None})
+        rows.append({"event_time": "2026-12-11T00:00:00Z", "customer_id": None})
+        report = assess(contract, Metadata.model_validate(data), source="synthetic")
+        self.assertEqual(report["freshness"]["status"], "future")
+        self.assertEqual(report["key_quality"], {
+            "column": "customer_id", "status": "defects", "counts": {"rows": 4, "missing": 2, "duplicates": 1},
+        })
+        self.assertNotIn("demo-01", json.dumps(report))
+        rows.clear()
+        empty = assess(contract, Metadata.model_validate(data), source="synthetic")
+        self.assertEqual(empty["key_quality"]["status"], "empty_window")
+        unchecked = assess(contract, Metadata.model_validate(data), source="live")
+        self.assertIsNone(unchecked["key_quality"]["counts"])
+        legacy = contract.model_copy(update={"unique_key": None})
+        self.assertNotIn("key_quality", assess(legacy, Metadata.model_validate(data), source="synthetic"))

@@ -7,10 +7,19 @@
       "checked_at": "2026-12-10T12:00:00+00:00",
       "latest_at": "2026-12-10T11:46:00+00:00"
     },
+    "key_quality": {
+      "column": "customer_id",
+      "status": "defects",
+      "counts": {
+        "rows": 3,
+        "missing": 1,
+        "duplicates": 1
+      }
+    },
     "tenant": "northstar-commerce",
     "environment": "demo",
     "source": "synthetic",
-    "observed_at": "2026-12-10T08:05:28.816859+00:00",
+    "observed_at": "2026-12-10T16:27:10.248155+00:00",
     "table": {
       "projectId": "example-ops-dev",
       "datasetId": "northstar",
@@ -57,10 +66,15 @@
       "checked_at": null,
       "latest_at": null
     },
+    "key_quality": {
+      "column": "account_key",
+      "status": "incompatible",
+      "counts": null
+    },
     "tenant": "contoso-retail",
     "environment": "demo",
     "source": "synthetic",
-    "observed_at": "2026-12-10T08:05:28.817326+00:00",
+    "observed_at": "2026-12-10T16:27:10.248605+00:00",
     "table": {
       "projectId": "example-ops-dev",
       "datasetId": "contoso",

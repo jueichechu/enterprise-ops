@@ -27,10 +27,20 @@
     "checked_at": "2026-12-10T12:00:00Z",
     "rows": [
       {
-        "event_time": "2026-12-10T11:46:00Z"
+        "event_time": "2026-12-10T11:46:00Z",
+        "customer_id": "demo-01"
       },
       {
-        "event_time": "2026-12-09T06:00:00Z"
+        "event_time": "2026-12-09T06:00:00Z",
+        "customer_id": "demo-01"
+      },
+      {
+        "event_time": "2026-12-10T11:42:00Z",
+        "customer_id": " demo-01 "
+      },
+      {
+        "event_time": "2026-12-10T11:43:00Z",
+        "customer_id": " "
       }
     ]
   }

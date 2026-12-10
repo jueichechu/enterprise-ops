@@ -239,3 +239,19 @@ export const investigationCookieOptions = { path: "/", httpOnly: true, sameSite:
 export function approvalCookieOptions(runId: string) {
   return { path: `/approvals/${runId}`, httpOnly: true, sameSite: "strict", secure: true } as const;
 }
+
+const readinessReport = z.object({
+  tenant: z.string(), environment: z.string(), source: z.enum(["live", "synthetic"]), observed_at: z.iso.datetime({ offset: true }),
+  table: z.object({ projectId: z.string(), datasetId: z.string(), tableId: z.string() }),
+  etag: z.string(), schema_ready: z.boolean(),
+  checks: z.array(z.object({
+    check: z.string(), expected: z.string(), observed: z.string().nullable(),
+    passed: z.boolean(), remediation: z.string().nullable(),
+  })),
+});
+export type SavedReadinessReport = z.infer<typeof readinessReport>;
+
+export function readRunReadiness(runId: string, actionId: string, token?: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/readiness`, token, z.array(readinessReport).max(10));
+}

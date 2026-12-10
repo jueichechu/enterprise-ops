@@ -87,6 +87,29 @@ class ApprovalApiTest(unittest.TestCase):
             )
         return {"Authorization": f"Bearer {token}"}
 
+    def test_saved_readiness_scope_history_and_retry(self):
+        from enterpriseops_api.run_readiness import save_report
+
+        report = {"tenant": self.scope.tenant_id, "environment": self.scope.environment,
+                  "table": {"tableId": "checkout"}, "source": "synthetic", "etag": "v1", "checks": []}
+        assessment = uuid4()
+        endpoint = self.path + "/readiness"
+        headers = self.credentials()
+        self.assertEqual(self.client.get(endpoint, headers=headers).json(), [])
+        with self.database.connect(ADMIN) as writer:
+            save_report(writer, self.scope.run_id, self.proposal.action_id, assessment, report)
+            save_report(writer, self.scope.run_id, self.proposal.action_id, assessment, report)
+            with self.assertRaises(ValueError):
+                save_report(writer, self.scope.run_id, self.proposal.action_id, assessment, report | {"etag": "v2"})
+            save_report(writer, self.scope.run_id, self.proposal.action_id, uuid4(), report | {"etag": "v2"})
+        response = self.client.get(endpoint, headers=headers)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual([item["etag"] for item in response.json()], ["v2", "v1"])
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        self.assertEqual(self.client.get(endpoint, headers=self.credentials(revoked=True)).status_code, 401)
+        self.assertEqual(self.client.get(endpoint.replace(str(self.scope.run_id), str(uuid4())), headers=headers).status_code, 401)
+        self.assertEqual(self.client.get(endpoint.replace(str(self.proposal.action_id), str(uuid4())), headers=headers).status_code, 404)
+
     def test_session_reads_exact_proposal_and_records_replayable_decision(self):
         headers = self.credentials()
         proposal = self.client.get(self.path, headers=headers)

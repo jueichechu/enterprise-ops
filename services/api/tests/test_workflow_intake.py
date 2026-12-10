@@ -102,6 +102,8 @@ class TestDatabase:
             connection.execute((MIGRATIONS / "0005_identity_run_memberships.sql").read_text())
             connection.execute((MIGRATIONS / "0008_investigation_sessions.sql").read_text())
             connection.execute((MIGRATIONS / "0009_replacement_target.sql").read_text())
+            connection.execute((MIGRATIONS / "0010_readiness_reports.sql").read_text())
+            connection.execute("GRANT SELECT ON enterpriseops_workflow.readiness_reports TO eops_approval_api")
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;
                 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_simulator_permission(uuid, text)

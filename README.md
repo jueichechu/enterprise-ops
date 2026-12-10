@@ -200,3 +200,5 @@ python -m enterpriseops_api.bigquery_readiness examples/readiness/contoso.contra
 ```
 
 For a live read, supply an operator-configured contract and omit `--synthetic`. Application Default Credentials need permission to read metadata on the selected table. The command reads the exact table schema and ETag and submits no query jobs. Exit codes are 0 for a passing contract, 1 for failed checks and 2 for an input or read failure. Row freshness and data quality require separate evidence. [BigQuery table metadata](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/tables/get)
+
+To save an assessment, apply [migration 0010](services/api/migrations/0010_readiness_reports.sql) and pass `--save-for RUN_ID ACTION_ID ASSESSMENT_ID` to the command above. Set `ENTERPRISEOPS_READINESS_DSN` to a writer with schema usage and table `SELECT, INSERT`. Grant the review API table `SELECT`. Use a new UUID per assessment and reuse it on retry. Open **View saved readiness reports** from the assigned investigation to see its ten most recent assessments.

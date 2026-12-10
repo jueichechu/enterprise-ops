@@ -35,3 +35,5 @@ GRANT UPDATE (lease_version, lease_expires_at, completed_at, result)
     ON enterpriseops_workflow.dispatch_outbox TO demo_worker;
 GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO demo_worker;
 GRANT UPDATE (release, revision, healthy) ON enterpriseops_workflow.simulator_deployments TO demo_worker;
+
+GRANT SELECT ON enterpriseops_workflow.readiness_reports TO demo_review;

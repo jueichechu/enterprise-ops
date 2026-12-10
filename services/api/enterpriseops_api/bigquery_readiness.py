@@ -2,6 +2,10 @@
 
 import argparse
 import json
+import os
+from uuid import UUID
+
+import psycopg
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -130,7 +134,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("contract", type=Path, help="Trusted operator-selected JSON contract")
     parser.add_argument("--synthetic", type=Path, help="Use a synthetic table metadata fixture")
+    parser.add_argument("--save-for", nargs=3, type=UUID, metavar=("RUN_ID", "ACTION_ID", "ASSESSMENT_ID"),
+                        help="Save evidence to a provisioned investigation using ENTERPRISEOPS_READINESS_DSN")
     args = parser.parse_args()
+    if args.save_for and not os.environ.get("ENTERPRISEOPS_READINESS_DSN"):
+        parser.error("Configure the readiness writer database login before saving.")
     try:
         contract = Contract.model_validate_json(args.contract.read_bytes())
         if args.synthetic:
@@ -141,6 +149,12 @@ def main() -> int:
                 client.trust_env = False
                 metadata = read_table(client, contract.table)
         report = assess(contract, metadata, source="synthetic" if args.synthetic else "live")
+        if args.save_for:
+            from .run_readiness import save_report
+            with psycopg.connect(os.environ["ENTERPRISEOPS_READINESS_DSN"], connect_timeout=5) as connection:
+                report = save_report(connection, *args.save_for, report)
+    except psycopg.Error:
+        parser.exit(2, "Could not persist readiness evidence for this assignment.\n")
     except ValidationError:
         parser.exit(2, "Invalid readiness contract or table metadata.\n")
     except (GoogleAuthError, RequestException, OSError):

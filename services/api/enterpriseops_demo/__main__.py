@@ -25,6 +25,8 @@ from psycopg.conninfo import make_conninfo
 from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
+from enterpriseops_api.bigquery_readiness import Contract, Metadata, assess
+from enterpriseops_api.run_readiness import save_report
 from enterpriseops_api.workflow_intake import RunScope, bind_run_scope, scoped_transaction
 from enterpriseops_api.workflow_worker import process_delivery
 
@@ -92,6 +94,7 @@ def provision(dsn) -> list[DemoRun]:
             CREATE ROLE demo_proposer LOGIN;
             CREATE ROLE demo_review LOGIN;
             CREATE ROLE demo_identity LOGIN;
+            CREATE ROLE demo_readiness LOGIN;
             CREATE ROLE demo_worker LOGIN;
             GRANT CREATE ON DATABASE postgres TO demo_migration;
             SET ROLE demo_migration;
@@ -99,6 +102,8 @@ def provision(dsn) -> list[DemoRun]:
         for migration in sorted((API / "migrations").glob("*.sql")):
             admin.execute(migration.read_text())
         admin.execute(Path(__file__).with_name("grants.sql").read_text())
+        admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_readiness")
+        admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_reports TO demo_readiness")
         admin.execute("RESET ROLE")
         with admin.transaction():
             runs = [provision_scenario(admin, scenario) for scenario in SCENARIOS]
@@ -106,6 +111,13 @@ def provision(dsn) -> list[DemoRun]:
         with psycopg.connect(dsn("demo_proposer")) as proposals:
             for run, proposer, proposal in runs:
                 publish_rollback(proposals, run.scope, proposer, proposal)
+    examples = API / "examples" / "readiness"
+    for run, _, _ in runs:
+        fixture = {"northstar-commerce": "northstar", "contoso-retail": "contoso"}[run.scope.tenant_id]
+        contract = Contract.model_validate_json((examples / f"{fixture}.contract.json").read_bytes())
+        metadata = Metadata.model_validate_json((examples / f"{fixture}.metadata.json").read_bytes())
+        with psycopg.connect(dsn("demo_readiness")) as writer:
+            save_report(writer, run.scope.run_id, run.action_id, uuid4(), assess(contract, metadata, source="synthetic"))
     return [run for run, _, _ in runs]
 
 

@@ -11,6 +11,7 @@ from .identity_sessions import IdentityConfig, create_identity_session_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
 from .investigation_activity import create_investigation_activity_router
 from .models import DeploymentEvidence
+from .run_runbook import Reader, Sources, configured_runbooks, create_runbook_router, read_configured_runbook
 from .run_readiness import create_readiness_router
 from .run_deployment_evidence import create_run_deployment_router
 
@@ -20,6 +21,8 @@ IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=1
 
 def create_app(
     database: Path, *, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
+    runbook_sources: Sources | None = None, runbook_reader: Reader = read_configured_runbook,
+    runbook_origin: Literal["gcs", "synthetic"] = "gcs",
     github_sources: DeploymentSources | None = None, proposal_dsn: str | None = None,
 ) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
@@ -27,6 +30,7 @@ def create_app(
         app.include_router(create_approval_router(
             approval_dsn, github_sources, evidence_database=database, proposal_dsn=proposal_dsn,
         ))
+        app.include_router(create_runbook_router(approval_dsn, runbook_sources or {}, runbook_reader, runbook_origin))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))
@@ -59,10 +63,16 @@ def create_app(
     return app
 
 
-app = create_app(
-    Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
-    approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
-    proposal_dsn=os.environ.get("ENTERPRISEOPS_PROPOSALS_DSN"),
-    identity=IdentityConfig.from_environment(),
-    github_sources=configured_sources(os.environ.get(SOURCE_SETTING)) if os.environ.get("ENTERPRISEOPS_APPROVALS_DSN") else None,
-)
+def environment_app(runbook_sources: Sources, runbook_reader: Reader = read_configured_runbook,
+                    runbook_origin: Literal["gcs", "synthetic"] = "gcs") -> FastAPI:
+    return create_app(
+        Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
+        approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
+        proposal_dsn=os.environ.get("ENTERPRISEOPS_PROPOSALS_DSN"),
+        identity=IdentityConfig.from_environment(),
+        runbook_sources=runbook_sources, runbook_reader=runbook_reader, runbook_origin=runbook_origin,
+        github_sources=configured_sources(os.environ.get(SOURCE_SETTING)) if os.environ.get("ENTERPRISEOPS_APPROVALS_DSN") else None,
+    )
+
+
+app = environment_app(configured_runbooks(os.environ.get("ENTERPRISEOPS_RUNBOOK_SOURCES")))

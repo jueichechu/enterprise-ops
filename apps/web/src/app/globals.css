@@ -1605,3 +1605,4 @@ body:has(.mobile-drawer[open]) {
 
 .readiness-check { border-bottom: 1px solid #dbe0e8; padding: 0.85rem 0; overflow-wrap: anywhere; }
 .readiness-check summary { cursor: pointer; font-weight: 600; }
+.runbook-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; }

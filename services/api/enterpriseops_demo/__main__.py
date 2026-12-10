@@ -282,7 +282,7 @@ def main():
         seed(evidence)
         identity = {"ENTERPRISEOPS_OIDC_ISSUER": ISSUER, "ENTERPRISEOPS_OIDC_AUDIENCE": CLIENT_ID}
         api = stack.enter_context(serve(
-            [sys.executable, "-m", "uvicorn", "enterpriseops_api.main:app", "--host", "127.0.0.1", "--port",
+            [sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:app", "--host", "127.0.0.1", "--port",
              str(api_port), "--no-access-log"], API, os.environ | identity | {
                 "ENTERPRISEOPS_EVIDENCE_DB": str(evidence), "ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"),
                 "ENTERPRISEOPS_PROPOSALS_DSN": dsn("demo_proposer"),

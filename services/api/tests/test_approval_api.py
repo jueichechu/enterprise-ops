@@ -87,6 +87,44 @@ class ApprovalApiTest(unittest.TestCase):
             )
         return {"Authorization": f"Bearer {token}"}
 
+    def test_runbook_rechecks_scope_and_revocation_before_releasing_content(self):
+        from enterpriseops_api.gcs_runbooks import RunbookSource
+        from enterpriseops_demo.runbooks import fixture_runbook
+
+        key = (self.scope.tenant_id, self.scope.environment, "INC-1042")
+        sources = {key: RunbookSource("demo-northstar", "checkout.md")}
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=APPROVAL_API)
+        headers = self.credentials()
+        reads = []
+        revoke = False
+
+        def read(source):
+            reads.append(source)
+            if revoke:
+                token = headers["Authorization"].split()[1]
+                with self.database.connect(ADMIN) as admin:
+                    admin.execute("""UPDATE enterpriseops_workflow.approval_run_sessions
+                                     SET revoked_at = now() WHERE token_digest = %s""",
+                                 (sha256(token.encode()).digest(),))
+            return fixture_runbook(source)
+
+        client = self.enterContext(TestClient(create_app(Path("unused.sqlite3"), approval_dsn=dsn,
+            runbook_sources=sources, runbook_reader=read, runbook_origin="synthetic")))
+        endpoint = self.path + "/runbook"
+        self.assertEqual(client.get(endpoint).status_code, 401)
+        self.assertEqual(client.get(endpoint.replace(str(self.scope.run_id), str(uuid4())), headers=headers).status_code, 401)
+        self.assertEqual(client.get(endpoint.replace(str(self.proposal.action_id), str(uuid4())), headers=headers).status_code, 404)
+        self.assertEqual(reads, [])
+        response = client.get(endpoint, headers=headers)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json()["evidence"]["version"]["name"], "checkout.md")
+        self.assertEqual(reads, [sources[key]])
+        revoke = True
+        response = client.get(endpoint, headers=headers)
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("Checkout recovery", response.text)
+        self.assertEqual(len(reads), 2)
+
     def test_saved_readiness_scope_history_and_retry(self):
         from enterpriseops_api.run_readiness import save_report
 

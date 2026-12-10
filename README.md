@@ -128,6 +128,8 @@ cd services/api
 .venv/bin/python -m enterpriseops_api.gcs_runbooks BUCKET 'runbooks/checkout.md'
 ```
 
+For signed-in investigations, set `ENTERPRISEOPS_RUNBOOK_SOURCES` on the API to a JSON array with `tenant_id`, `environment`, `incident_id`, `bucket`, and `object_name` per binding. **Open incident runbook** shows the verified text and object version. The local demo supplies two synthetic runbooks.
+
 ### Queue GitHub deployment evidence for an incident
 
 Set `ENTERPRISEOPS_GITHUB_DEPLOYMENT_SOURCES` on the intake and worker processes to a JSON list with `tenant_id`, `environment`, `incident_id`, `repository`, and `github_environment` for each configured source. Use the provisioned run and the restricted `ENTERPRISEOPS_INTAKE_DSN` to queue one deployment page. Set the repository-scoped `ENTERPRISEOPS_GITHUB_TOKEN` with Deployments read access on the worker.

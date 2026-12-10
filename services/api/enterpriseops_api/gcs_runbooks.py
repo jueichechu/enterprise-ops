@@ -139,6 +139,13 @@ def read_runbook(client: Session, source: RunbookSource) -> RunbookEvidence:
     return RunbookEvidence(version=version, sha256=sha256(content).hexdigest(), text=text)
 
 
+def read_configured_runbook(source: RunbookSource) -> RunbookEvidence:
+    credentials, _ = google.auth.default(scopes=[READ_SCOPE])
+    with AuthorizedSession(credentials, max_refresh_attempts=0, refresh_timeout=5) as client:
+        client.trust_env = False
+        return read_runbook(client, source)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bucket")
@@ -146,10 +153,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         source = RunbookSource(args.bucket, args.object_name)
-        credentials, _ = google.auth.default(scopes=[READ_SCOPE])
-        with AuthorizedSession(credentials, max_refresh_attempts=0, refresh_timeout=5) as client:
-            client.trust_env = False
-            evidence = read_runbook(client, source)
+        evidence = read_configured_runbook(source)
     except GoogleAuthError:
         parser.exit(1, "Cloud Storage application credentials are unavailable.\n")
     except (RunbookReadError, ValueError) as error:

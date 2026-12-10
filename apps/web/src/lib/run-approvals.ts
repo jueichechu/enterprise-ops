@@ -265,3 +265,19 @@ export function readRunReadiness(runId: string, actionId: string, token?: string
   const path = proposalApiPath(runId, actionId);
   return request(path && `${path}/readiness`, token, z.array(readinessReport).max(10));
 }
+
+const runbook = z.object({
+  incident_id: z.string(), origin: z.enum(["gcs", "synthetic"]),
+  evidence: z.object({
+    text: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    version: z.object({
+      bucket: z.string(), name: z.string(), generation: z.string(), metageneration: z.string(),
+      updated: z.iso.datetime({ offset: true }),
+    }),
+  }),
+});
+
+export function readInvestigationRunbook(runId: string, actionId: string, token?: string) {
+  const path = proposalApiPath(runId, actionId);
+  return request(path && `${path}/runbook`, token, runbook.nullable());
+}

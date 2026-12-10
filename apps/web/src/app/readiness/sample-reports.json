@@ -1,9 +1,16 @@
 [
   {
+    "freshness": {
+      "status": "current",
+      "column": "event_time",
+      "max_age_minutes": 60,
+      "checked_at": "2026-12-10T12:00:00+00:00",
+      "latest_at": "2026-12-10T11:46:00+00:00"
+    },
     "tenant": "northstar-commerce",
     "environment": "demo",
     "source": "synthetic",
-    "observed_at": "2026-12-10T01:55:26.462871+00:00",
+    "observed_at": "2026-12-10T08:05:28.816859+00:00",
     "table": {
       "projectId": "example-ops-dev",
       "datasetId": "northstar",
@@ -43,10 +50,17 @@
     ]
   },
   {
+    "freshness": {
+      "status": "incompatible",
+      "column": "recorded_at",
+      "max_age_minutes": 60,
+      "checked_at": null,
+      "latest_at": null
+    },
     "tenant": "contoso-retail",
     "environment": "demo",
     "source": "synthetic",
-    "observed_at": "2026-12-10T01:55:26.463282+00:00",
+    "observed_at": "2026-12-10T08:05:28.817326+00:00",
     "table": {
       "projectId": "example-ops-dev",
       "datasetId": "contoso",

@@ -22,5 +22,16 @@
   },
   "timePartitioning": {
     "field": "event_time"
+  },
+  "synthetic_rows": {
+    "checked_at": "2026-12-10T12:00:00Z",
+    "rows": [
+      {
+        "event_time": "2026-12-10T11:46:00Z"
+      },
+      {
+        "event_time": "2026-12-09T06:00:00Z"
+      }
+    ]
   }
 }

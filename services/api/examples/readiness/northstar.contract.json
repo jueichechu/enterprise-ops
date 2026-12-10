@@ -18,5 +18,10 @@
       "mode": "REQUIRED"
     }
   },
-  "partition_field": "event_time"
+  "partition_field": "event_time",
+  "freshness": {
+    "field": "event_time",
+    "max_age_minutes": 60,
+    "max_bytes_billed": 20971520
+  }
 }

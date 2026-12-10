@@ -6,10 +6,16 @@ function checkLabel(check: string) {
   return column ? `${label} (${column}` : label;
 }
 
-export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at"> }) {
+const freshnessLabels: Record<string, string> = {
+  current: "Current", stale: "Stale", future: "Timestamp is in the future",
+  no_recent_rows: "No timestamp in the lookback window", incompatible: "Timestamp mapping needs repair",
+  unchecked: "Not measured",
+};
+
+export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at" | "freshness"> }) {
   const failed = report.checks.filter(check => !check.passed);
   return <>
-      <h2>{failed.length ? "Schema changes needed" : "Schema ready for integration"}</h2>
+      <h2>{failed.length ? "Schema changes needed" : "Schema contract passed"}</h2>
       <p>{report.checks.length - failed.length} of {report.checks.length} schema checks passed.</p>
       {failed.length > 0 && <section>
         <h3>Required fixes</h3>
@@ -22,6 +28,17 @@ export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport,
           <p>Expected <code>{check.expected}</code>. Observed <code>{check.observed ?? "missing"}</code>.</p>
         </details>)}
       </section>
+      {report.freshness && <section>
+        <h3>Row freshness</h3>
+        <p><strong>{freshnessLabels[report.freshness.status] ?? "Unknown"}</strong> · <code>{report.freshness.column}</code></p>
+        {report.freshness.status === "stale" && <p>Check the latest ingestion run for a delay.</p>}
+        {report.freshness.status === "future" && <p>Verify the source clock and timestamp conversion.</p>}
+        {report.freshness.status === "no_recent_rows" && <p>Check ingestion and timestamp coverage for the assessed window.</p>}
+        <p>Maximum age {report.freshness.max_age_minutes} minutes.</p>
+        {report.freshness.latest_at && <p>Latest row <time>{report.freshness.latest_at}</time></p>}
+        {report.freshness.query_job && <p>Query <code>{report.freshness.query_job}</code> · {report.freshness.bytes_processed} bytes processed</p>}
+        {report.freshness.checked_at && <p>Checked <time>{report.freshness.checked_at}</time></p>}
+      </section>}
       <details className="readiness-check">
         <summary>Source evidence</summary>
         <p><code>{[report.table.projectId, report.table.datasetId, report.table.tableId].join(".")}</code></p>

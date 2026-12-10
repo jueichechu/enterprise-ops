@@ -115,9 +115,13 @@ def provision(dsn) -> list[DemoRun]:
     for run, _, _ in runs:
         fixture = {"northstar-commerce": "northstar", "contoso-retail": "contoso"}[run.scope.tenant_id]
         contract = Contract.model_validate_json((examples / f"{fixture}.contract.json").read_bytes())
-        metadata = Metadata.model_validate_json((examples / f"{fixture}.metadata.json").read_bytes())
+        history = sorted(examples.glob(f"{fixture}.*.metadata.json"))
+        history.append(examples / f"{fixture}.metadata.json")
         with psycopg.connect(dsn("demo_readiness")) as writer:
-            save_report(writer, run.scope.run_id, run.action_id, uuid4(), assess(contract, metadata, source="synthetic"))
+            for snapshot in history:
+                metadata = Metadata.model_validate_json(snapshot.read_bytes())
+                report = assess(contract, metadata, source="synthetic")
+                save_report(writer, run.scope.run_id, run.action_id, uuid4(), report)
     return [run for run, _, _ in runs]
 
 

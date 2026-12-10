@@ -16,9 +16,15 @@ export default async function SavedReadiness({ params }: { params: Promise<{ run
     {!result.ok ? <p role="status">{result.reason === "session" ? "Open the assigned investigation to start a review session."
       : "The readiness reports are unavailable for this investigation."}</p>
       : result.value.length === 0 ? <p>No readiness assessment has been saved for this investigation.</p>
-      : result.value.map((report, index) => <section key={index}>
+      : result.value.map((report, index) => {
+        const content = <>
         <p>{report.source === "live" ? "Live metadata" : "Synthetic metadata"} · {report.tenant} · {report.environment}</p>
         <ReadinessReport report={report} />
-      </section>)}
+        </>;
+        return index === 0 ? <section key={index}>{content}</section> : <details key={index} className="readiness-check">
+          <summary>Previous assessment · {report.observed_at.slice(0, 19).replace("T", " ")} UTC</summary>
+          {content}
+        </details>;
+      })}
   </div>;
 }

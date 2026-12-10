@@ -47,3 +47,51 @@ class ReadinessTests(unittest.TestCase):
                     read_table(client, contract.table)
                 self.assertFalse(client.get.call_args.kwargs["allow_redirects"])
                 client.get.assert_called_once()
+
+    def test_row_freshness_boundaries_and_legacy_contract(self):
+        from datetime import datetime, timedelta, timezone
+        from enterpriseops_api.bigquery_readiness import Observation
+
+        contract, data = sample("northstar")
+        metadata = Metadata.model_validate(data)
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        for minutes, status in ((0, "current"), (60, "current"), (61, "stale"), (121, "no_recent_rows"),
+                                (-1, "future"), (None, "no_recent_rows")):
+            with self.subTest(minutes=minutes):
+                latest = now - timedelta(minutes=minutes) if minutes is not None else None
+                result = assess(contract, metadata, source="live", observation=Observation(checked_at=now, latest_at=latest))
+                self.assertEqual(result["freshness"]["status"], status)
+        self.assertEqual(assess(contract, metadata, source="live")["freshness"]["status"], "unchecked")
+        self.assertNotIn("freshness", assess(contract.model_copy(update={"freshness": None}), metadata, source="live"))
+        contoso, data = sample("contoso")
+        self.assertEqual(assess(contoso, Metadata.model_validate(data), source="synthetic")["freshness"]["status"], "incompatible")
+
+    def test_query_limits_provenance_and_incomplete_result(self):
+        from enterpriseops_api.bigquery_readiness import query_freshness
+
+        contract, data = sample("northstar")
+        metadata = Metadata.model_validate(data)
+        result = {"jobComplete": True, "totalBytesProcessed": "1234",
+                  "jobReference": {"projectId": "example-ops-dev", "jobId": "example"},
+                  "rows": [{"f": [{"v": "2026-12-10 11:46:00+00"}]}]}
+        client = MagicMock(spec=Session)
+        def reply(payload):
+            response = Response()
+            response.status_code = 200
+            response._content = json.dumps(payload).encode()
+            response._content_consumed = True
+            client.post.return_value = response
+        reply(result)
+        observation = query_freshness(client, contract, metadata, "example-ops-dev")
+        self.assertEqual(observation.bytes_processed, 1234)
+        self.assertEqual(observation.query_job, "example-ops-dev:example")
+        request = client.post.call_args.kwargs
+        self.assertFalse(request["allow_redirects"])
+        self.assertEqual(request["json"]["maximumBytesBilled"], str(contract.freshness.max_bytes_billed))
+        self.assertEqual(request["json"]["jobTimeoutMs"], "8000")
+        self.assertIn("WHERE `event_time` >= @since", request["json"]["query"])
+        reply({"totalBytesProcessed": "1234"})
+        self.assertEqual(query_freshness(client, contract, metadata, "example-ops-dev", dry_run=True), 1234)
+        reply(result | {"jobComplete": False})
+        with self.assertRaisesRegex(ValueError, "completed"):
+            query_freshness(client, contract, metadata, "example-ops-dev")

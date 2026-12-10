@@ -128,7 +128,7 @@ cd services/api
 .venv/bin/python -m enterpriseops_api.gcs_runbooks BUCKET 'runbooks/checkout.md'
 ```
 
-For signed-in investigations, set `ENTERPRISEOPS_RUNBOOK_SOURCES` on the API to a JSON array with `tenant_id`, `environment`, `incident_id`, `bucket`, and `object_name` per binding. **Open incident runbook** shows the verified text and object version. The local demo supplies two synthetic runbooks.
+For signed-in investigations, set `ENTERPRISEOPS_RUNBOOK_SOURCES` on the API to a JSON array with `tenant_id`, `environment`, `incident_id`, `bucket`, and `object_name` per binding. **Open incident runbook** shows the verified text and object version. For rollback proposals using a configured runbook, include the deployment record and the reader’s `--proposal-reference` output in `evidence_refs`. Configure the same sources on the API and worker. Run the local demo with `--scenario changed-runbook` to see Contoso’s approval blocked after a version change.
 
 ### Queue GitHub deployment evidence for an incident
 

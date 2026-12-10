@@ -18,6 +18,7 @@ from .identity_sessions import IdentityUnavailable, IdentityVerifier
 from .incident_deployments import IncidentDeploymentReader
 from .workflow_delivery import DeliveryMessage, WORKER_PATH, worker_origin
 from .workflow_intake import LeaseLost
+from .runbook_policy import RunbookPolicy, configured_runbooks
 from .workflow_worker import process_delivery
 
 
@@ -34,6 +35,7 @@ class WorkerConfig:
     rollback_executor: UUID | None = None
     rollback_verifier: UUID | None = None
     github_reader: IncidentDeploymentReader | None = None
+    runbooks: RunbookPolicy | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "url", worker_origin(self.url))
@@ -68,7 +70,7 @@ def create_worker_app(config: WorkerConfig, *, jwks_url: str = GOOGLE_KEYS) -> F
                 result = process_delivery(
                     connection, request.scope, request.task_id, config.evidence_database,
                     rollback_executor=config.rollback_executor, rollback_verifier=config.rollback_verifier,
-                    github_reader=config.github_reader,
+                    github_reader=config.github_reader, runbooks=config.runbooks,
                 )
         except (psycopg.Error, sqlite3.Error, ValueError, GitHubReadError, LeaseLost):
             raise approval_error(503, "The worker could not complete this delivery.") from None
@@ -90,4 +92,5 @@ def from_environment() -> FastAPI:
         UUID(executor) if executor else None,
         UUID(verifier) if verifier else None,
         github_reader=IncidentDeploymentReader.from_environment(),
+        runbooks=RunbookPolicy(configured_runbooks(os.environ.get("ENTERPRISEOPS_RUNBOOK_SOURCES"))),
     ))

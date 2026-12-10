@@ -6,7 +6,7 @@ from hashlib import sha256
 import google_crc32c
 
 from enterpriseops_api.gcs_runbooks import RunbookEvidence, RunbookSource, RunbookVersion
-from enterpriseops_api.main import environment_app
+from enterpriseops_api.runbook_policy import RunbookPolicy
 
 
 def fixture_runbook(source: RunbookSource) -> RunbookEvidence:
@@ -24,7 +24,23 @@ def fixture_runbook(source: RunbookSource) -> RunbookEvidence:
     return RunbookEvidence(version=version, sha256=sha256(raw).hexdigest(), text=content)
 
 
-app = environment_app({
+SOURCES = {
     ("northstar-commerce", "demo", "INC-1042"): RunbookSource("demo-northstar", "checkout.md"),
     ("contoso-retail", "demo", "INC-2031"): RunbookSource("demo-contoso", "retail.md"),
-}, fixture_runbook, "synthetic")
+}
+
+
+def demo_policy(changed: bool = False) -> RunbookPolicy:
+    def read(source: RunbookSource) -> RunbookEvidence:
+        evidence = fixture_runbook(source)
+        if changed and source.object_name == "retail.md":
+            return evidence.model_copy(update={"version": evidence.version.model_copy(update={"generation": "2"})})
+        return evidence
+    return RunbookPolicy(SOURCES, read)
+
+
+def create_app():
+    import os
+    from enterpriseops_api.main import environment_app
+    policy = demo_policy(os.environ.get("ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK") == "1")
+    return environment_app(policy.sources, policy.reader, "synthetic")

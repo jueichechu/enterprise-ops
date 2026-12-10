@@ -22,6 +22,8 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.conninfo import make_conninfo
 
+from enterpriseops_demo.runbooks import demo_policy
+from enterpriseops_api.runbook_policy import runbook_reference
 from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
@@ -130,11 +132,16 @@ def provision_scenario(
 ) -> tuple[DemoRun, UUID, RollbackProposal]:
     scope = RunScope(scenario.tenant, "demo", uuid4())
     proposer, reviewer, executor, verifier = (uuid4() for _ in range(4))
+    runbook_refs = ()
+    if reviewer_identity is None:
+        policy = demo_policy()
+        source = policy.sources[(scope.tenant_id, scope.environment, scenario.incident)]
+        runbook_refs = (runbook_reference(policy.reader(source)),)
     proposal = RollbackProposal(
         action_id=uuid4(), version=1, operation_id=uuid4(), service_id=scenario.service,
         expected_revision=1, expected_release=scenario.current_release, rollback_release=scenario.previous_release,
         evidence_refs=(f"deployment-{scenario.incident}",
-                       deployment_record_id(scenario.tenant, scenario.service, scenario.current_release)),
+                       deployment_record_id(scenario.tenant, scenario.service, scenario.current_release), *runbook_refs),
         expires_at=datetime.now(timezone.utc) + timedelta(hours=8),
     )
     bind_run_scope(admin, scope)
@@ -187,7 +194,7 @@ def temporary_contoso_ledger_mismatch(evidence: Path):
                                (original[0], *key))
 
 
-def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demonstrate_evidence_block: bool = False) -> None:
+def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demonstrate_evidence_block: bool = False, changed_runbook: bool = False) -> None:
     for run in runs:
         with scoped_transaction(worker, run.scope):
             queued = worker.execute(
@@ -208,7 +215,7 @@ def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demons
         demonstrate = demonstrate_evidence_block and run.scope.tenant_id == CONTOSO.tenant and version == 1
         with temporary_contoso_ledger_mismatch(evidence) if demonstrate else nullcontext():
             result = process_delivery(worker, run.scope, task_id, evidence,
-                                      rollback_executor=run.executor, rollback_verifier=run.verifier)
+                                      rollback_executor=run.executor, rollback_verifier=run.verifier, runbooks=demo_policy(changed_runbook))
         if demonstrate and result is not None and result.result.get("reason_code") == "release_evidence_mismatch":
             print("Contoso rollback blocked and its demo ledger restored. Sign in as Contoso Retail proposer to publish a replacement.",
                   flush=True)
@@ -250,7 +257,7 @@ def serve(command: list[str], cwd: Path, env: dict[str, str], ready_url: str, st
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="dashboard port (default: choose an available port)")
-    parser.add_argument("--scenario", choices=("standard", "release-evidence-block"), default="standard",
+    parser.add_argument("--scenario", choices=("standard", "release-evidence-block", "changed-runbook"), default="standard",
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     args = parser.parse_args()
     if os.name != "posix" or os.geteuid() == 0 or not all(which(command) for command in ("initdb", "pg_ctl", "node")):
@@ -282,8 +289,9 @@ def main():
         seed(evidence)
         identity = {"ENTERPRISEOPS_OIDC_ISSUER": ISSUER, "ENTERPRISEOPS_OIDC_AUDIENCE": CLIENT_ID}
         api = stack.enter_context(serve(
-            [sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:app", "--host", "127.0.0.1", "--port",
+            [sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory", "--host", "127.0.0.1", "--port",
              str(api_port), "--no-access-log"], API, os.environ | identity | {
+                "ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK": "1" if args.scenario == "changed-runbook" else "0",
                 "ENTERPRISEOPS_EVIDENCE_DB": str(evidence), "ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"),
                 "ENTERPRISEOPS_PROPOSALS_DSN": dsn("demo_proposer"),
                 "ENTERPRISEOPS_SESSION_ISSUER_DSN": dsn("demo_identity"), "ENTERPRISEOPS_OIDC_JWKS_URL": identity_url + "/keys",
@@ -307,7 +315,8 @@ def main():
         while not stop.wait(0.5):
             if api.poll() is not None or web.poll() is not None:
                 raise RuntimeError("A demo server stopped unexpectedly.")
-            run_pending_rollbacks(worker, runs, evidence, demonstrate_evidence_block=demonstrate_evidence_block)
+            run_pending_rollbacks(worker, runs, evidence, demonstrate_evidence_block=demonstrate_evidence_block,
+                                  changed_runbook=args.scenario == "changed-runbook")
 
 
 if __name__ == "__main__":

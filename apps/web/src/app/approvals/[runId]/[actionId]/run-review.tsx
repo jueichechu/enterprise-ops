@@ -28,6 +28,7 @@ const messages: Record<string, string> = {
   evidence_conflict: "A collection is already queued or the request changed. Refresh to see the current evidence.",
   evidence_missing: "This proposal has no configured GitHub deployment source.",
   evidence_unavailable: "The collection request could not be confirmed. Refresh to check its status.",
+  runbook: "The runbook could not be verified against this proposal. Refresh the review.",
   release_evidence: "Approval requires matching release evidence. Refresh status after the ledger is restored.",
   replacement_evidence: "The ledger must match the current simulator releases before you can publish a replacement.",
   proposer_required: "Proposal permission is required to publish a replacement.",
@@ -42,7 +43,7 @@ function RunStatus({ view, expired }: { view: ProposalView; expired: boolean }) 
   const outcome = view.delivery?.outcome;
   if (outcome === "verified") return <StatusLabel status="verified" />;
   if (outcome === "verification_failed") return <StatusLabel status="verification_failed" />;
-  if (outcome === "blocked" && view.delivery?.reason_code) return <span className="pill danger">Rollback blocked</span>;
+  if (outcome === "blocked" && (view.delivery?.reason_code || view.delivery?.runbook_block)) return <span className="pill danger">Rollback blocked</span>;
   if (outcome === "blocked" || outcome === "invalid_request") return <StatusLabel status="execution_failed" />;
   if (view.decision?.decision === "rejected") return <StatusLabel status="rejected" />;
   if (view.decision?.revoked_at) return <span className="pill neutral">Approval revoked</span>;
@@ -173,6 +174,7 @@ function RunActivity({ view, activity, runId, path }: {
           <RunStatus view={view} expired={Date.parse(proposal.expires_at) <= Date.now()} />
         </div>
         <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
+        {delivery?.runbook_block && <p role="status">{delivery.runbook_block}</p>}
         {delivery?.outcome === "blocked" && delivery.reason_code &&
           <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} />}
         {delivery?.verification && <VerificationDetails verification={delivery.verification} />}
@@ -230,6 +232,7 @@ function RunInvestigation({ view, evidence, activity, unavailable, releaseEviden
         </section>
         <section className="verification">
           <h2>Verification</h2>
+          {delivery?.runbook_block && <p role="status">{delivery.runbook_block}</p>}
           {delivery?.outcome === "blocked" && delivery.reason_code ?
             <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} /> :
             delivery?.verification ? <VerificationDetails verification={delivery.verification} /> : (
@@ -377,6 +380,7 @@ function ReviewPanel({ view, path, runId, actionId }: {
         </ul>
       </div>
       <div>
+        {delivery?.runbook_block && <p role="status">{delivery.runbook_block}</p>}
         {delivery?.outcome === "blocked" && delivery.reason_code &&
           <ReleaseEvidenceBlockDetails reason={delivery.reason_code} canReplace={view.can_replace} />}
         {view.can_replace && (
@@ -393,7 +397,7 @@ function ReviewPanel({ view, path, runId, actionId }: {
         {!view.decision && (expired ? <p>This proposal has expired.</p> : (
           view.can_decide ? (
             <form action={decideRunApproval.bind(null, runId, actionId, proposal.version, view.fingerprint)}>
-              {view.release_evidence_blocked ? <p role="status" id="release-approval-status">{messages.release_evidence}</p> : (
+              {view.runbook_block ? <p role="status" id="release-approval-status">{view.runbook_block}</p> : view.release_evidence_blocked ? <p role="status" id="release-approval-status">{messages.release_evidence}</p> : (
                 <label className="review-checkbox">
                   <input type="checkbox" name="reviewed" required />
                   <span>I reviewed the evidence and this simulated change.</span>
@@ -401,8 +405,8 @@ function ReviewPanel({ view, path, runId, actionId }: {
               )}
               <div className="inline-actions">
                 <button className="button primary" name="decision" value="approved" type="submit"
-                  disabled={view.release_evidence_blocked}
-                  aria-describedby={view.release_evidence_blocked ? "release-approval-status" : undefined}>
+                  disabled={Boolean(view.runbook_block || view.release_evidence_blocked)}
+                  aria-describedby={view.runbook_block || view.release_evidence_blocked ? "release-approval-status" : undefined}>
                   Approve simulated rollback
                 </button>
                 <button className="button secondary" name="decision" value="rejected" type="submit" formNoValidate>Reject change</button>

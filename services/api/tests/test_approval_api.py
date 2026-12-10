@@ -125,6 +125,43 @@ class ApprovalApiTest(unittest.TestCase):
         self.assertNotIn("Checkout recovery", response.text)
         self.assertEqual(len(reads), 2)
 
+    def test_runbook_version_gates_approval_and_worker_effect(self):
+        from enterpriseops_demo.runbooks import demo_policy
+        from enterpriseops_api.runbook_policy import RunbookPolicy, runbook_reference
+
+        policy = demo_policy()
+        source = policy.sources[(self.scope.tenant_id, "demo", "INC-1042")]
+        pin = runbook_reference(policy.reader(source))
+        evidence_db = Path(self.enterContext(TemporaryDirectory())) / "ledger.sqlite3"
+        seed(evidence_db)
+        refs = (*self.proposal.evidence_refs, deployment_record_id(self.scope.tenant_id, "checkout-api", "v2.8.1"), pin)
+        proposal = self.proposal.model_copy(update={"version": 2, "evidence_refs": refs})
+        with self.database.connect(SIMULATOR) as connection:
+            fingerprint = publish_rollback(connection, self.scope, self.proposer, proposal)
+        current = policy.reader(source)
+        changed = current.model_copy(update={"version": current.version.model_copy(update={"generation": "2"})})
+        reading = changed
+        reader = RunbookPolicy(policy.sources, lambda _: reading)
+        dsn = make_conninfo(host=str(self.database.socket_dir), dbname="postgres", user=APPROVAL_API)
+        client = self.enterContext(TestClient(create_app(evidence_db, approval_dsn=dsn,
+            runbook_sources=reader.sources, runbook_reader=reader.reader)))
+        headers = self.credentials()
+        body = {"version": 2, "fingerprint": fingerprint, "decision": "approved"}
+        denied = client.post(self.path + "/decision", headers=headers, json=body)
+        self.assertEqual(denied.status_code, 424)
+        self.assertIsNone(client.get(self.path, headers=headers).json()["decision"])
+        reading = current
+        approved = client.post(self.path + "/decision", headers=headers, json=body)
+        self.assertEqual(approved.status_code, 200, approved.text)
+        reading = changed
+        with self.database.connect(ROLLBACK_WORKER) as worker:
+            result = process_delivery(worker, self.scope, UUID(approved.json()["task_id"]), evidence_db,
+                                      rollback_executor=self.executor, rollback_verifier=self.verifier, runbooks=reader)
+        self.assertEqual(result.result["outcome"], "blocked")
+        self.assertEqual(client.get(self.path, headers=headers).json()["delivery"]["runbook_block"],
+                         denied.json()["detail"])
+        self.assertEqual(self.target(), ("v2.8.1", 1, 0))
+
     def test_saved_readiness_scope_history_and_retry(self):
         from enterpriseops_api.run_readiness import save_report
 

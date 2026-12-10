@@ -30,6 +30,7 @@ const proposalSchema = z.object({
   fingerprint: decisionInput.shape.fingerprint,
   can_decide: z.boolean(),
   can_replace: z.boolean().default(false),
+  runbook_block: z.string().nullable().optional(),
   release_evidence_blocked: z.boolean().default(false),
   incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
   deployment_incident_id: z.string().regex(/^INC-[0-9]{1,12}$/).nullable().optional(),
@@ -46,6 +47,7 @@ const proposalSchema = z.object({
   decision: decisionSchema.nullable(),
   delivery: z.object({
     outcome: z.enum(["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]),
+    runbook_block: z.string().nullable().optional(),
     reason_code: releaseEvidenceFailure.optional(),
     verification: z.object({
       observed_release: z.string(),
@@ -72,7 +74,7 @@ const deploymentEvidenceSchema = z.object({
 });
 export type RunDeploymentEvidence = z.infer<typeof deploymentEvidenceSchema>;
 type DecisionInput = z.infer<typeof decisionInput>;
-type Failure = "session" | "forbidden" | "missing" | "stale" | "unavailable" | "release_evidence";
+type Failure = "session" | "forbidden" | "missing" | "stale" | "unavailable" | "release_evidence" | "runbook";
 type Result<T> = { ok: true; value: T } | { ok: false; reason: Failure };
 
 export function approvalPath(runId: string, actionId: string) {
@@ -111,7 +113,7 @@ async function request<T>(
     });
     if (!response.ok) {
       const reasons: Partial<Record<number, Failure>> = {
-        401: "session", 403: "forbidden", 404: "missing", 409: "stale", 412: "release_evidence",
+        401: "session", 403: "forbidden", 404: "missing", 409: "stale", 412: "release_evidence", 424: "runbook",
       };
       return { ok: false, reason: reasons[response.status] ?? "unavailable" };
     }

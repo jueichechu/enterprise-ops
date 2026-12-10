@@ -29,6 +29,7 @@ from .simulator import (
     Decision, Fingerprint, RollbackDelivery, RollbackForbidden, RollbackProposal, RollbackRejected,
     Version, record_rollback_decision, record_rollback_proposal,
 )
+from .runbook_policy import RunbookBlocked, RunbookPolicy
 from .workflow_intake import OperationConflict, RunScope, bind_run_scope, enqueue_task, workflow_transaction
 
 
@@ -72,6 +73,7 @@ class VerificationView(BaseModel):
 
 
 class DeliveryView(BaseModel):
+    runbook_block: str | None = Field(default=None, exclude_if=lambda value: value is None)
     outcome: Literal["queued", "processing", "verified", "verification_failed", "blocked", "invalid_request"]
     verification: VerificationView | None = None
     reason_code: ReleaseEvidenceFailure | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -100,6 +102,7 @@ class ProposalView(BaseModel):
     delivery: DeliveryView | None
     deployment_incident_id: str | None = None
     incident_id: str | None = None
+    runbook_block: str | None = None
     release_evidence_blocked: bool = False
     can_replace: bool = False
 
@@ -235,9 +238,11 @@ def _has_release_block(view: ProposalView) -> bool:
 
 def create_approval_router(
     dsn: str, sources: DeploymentSources | None = None, *, evidence_database: Path, proposal_dsn: str | None = None,
+    runbooks: RunbookPolicy | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/approval-runs/{run_id}/proposals/{action_id}")
     sources = sources or {}
+    runbooks = runbooks or RunbookPolicy({})
 
     @router.get("", operation_id="readRollbackProposal")
     def read_proposal(run_id: UUID, action_id: UUID, credentials: Credential, response: Response) -> ProposalView:
@@ -254,6 +259,10 @@ def create_approval_router(
                     read_bound_release(evidence_database, session.scope.tenant_id, view.proposal)
                 except ReleaseEvidenceUnavailable:
                     view.release_evidence_blocked = True
+                try:
+                    runbooks.verify(session.scope, view.proposal.evidence_refs)
+                except RunbookBlocked as error:
+                    view.runbook_block = str(error)
         response.headers["Cache-Control"] = "no-store"
         return view
 
@@ -397,6 +406,10 @@ def create_approval_router(
                         except ReleaseEvidenceUnavailable as error:
                             # A raised error rolls back the decision and any work in this transaction.
                             raise approval_error(412, str(error)) from None
+                        try:
+                            runbooks.verify(session.scope, view.proposal.evidence_refs)
+                        except RunbookBlocked as error:
+                            raise approval_error(424, str(error)) from None
                     delivery = RollbackDelivery(
                         schema_version=1, kind="execute_approved_rollback",
                         proposal=view.proposal, fingerprint=view.fingerprint,

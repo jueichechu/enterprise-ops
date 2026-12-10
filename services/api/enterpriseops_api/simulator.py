@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from .deployments import ReleaseEvidenceFailure, ReleaseEvidenceUnavailable, read_bound_release
+from .runbook_policy import RunbookPolicy
 from .workflow_intake import RunScope, TaskLease, require_current_lease, scoped_transaction
 
 
@@ -229,16 +230,16 @@ def _find_receipt(
 
 def execute_rollback(
     connection: Connection, scope: RunScope, executor_id: UUID, proposal: RollbackProposal,
-    *, evidence_database: Path | None = None,
+    *, evidence_database: Path | None = None, runbooks: RunbookPolicy | None = None,
 ) -> RollbackReceipt:
     fingerprint = _fingerprint(_snapshot(scope, proposal))
     with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
-        return _execute_rollback(cursor, scope, executor_id, proposal, fingerprint, evidence_database)
+        return _execute_rollback(cursor, scope, executor_id, proposal, fingerprint, evidence_database, runbooks)
 
 
 def execute_queued_rollback(
     connection: Connection, scope: RunScope, executor_id: UUID, lease: TaskLease,
-    *, evidence_database: Path | None = None,
+    *, evidence_database: Path | None = None, runbooks: RunbookPolicy | None = None,
 ) -> tuple[RollbackReceipt, RollbackProposal]:
     delivery = RollbackDelivery.model_validate_json(json.dumps(lease.request))
     proposal = delivery.proposal
@@ -246,14 +247,14 @@ def execute_queued_rollback(
         raise RollbackRejected("The delivery does not match the reviewed rollback.")
     with scoped_transaction(connection, scope), connection.cursor(row_factory=tuple_row) as cursor:
         require_current_lease(cursor, scope, lease, proposal.operation_id)
-        receipt = _execute_rollback(cursor, scope, executor_id, proposal, delivery.fingerprint, evidence_database)
+        receipt = _execute_rollback(cursor, scope, executor_id, proposal, delivery.fingerprint, evidence_database, runbooks)
         require_current_lease(cursor, scope, lease, proposal.operation_id)
         return receipt, proposal
 
 
 def _execute_rollback(
     cursor: Cursor, scope: RunScope, executor_id: UUID, proposal: RollbackProposal, fingerprint: str,
-    evidence_database: Path | None,
+    evidence_database: Path | None, runbooks: RunbookPolicy | None,
 ) -> RollbackReceipt:
     _require_permission(cursor, executor_id, "execute")
     current = _lock_proposal(cursor, proposal.action_id)
@@ -286,6 +287,7 @@ def _execute_rollback(
         read_bound_release(evidence_database, scope.tenant_id, proposal)
     except ReleaseEvidenceUnavailable as error:
         raise RollbackRejected(str(error), reason_code=error.reason_code) from None
+    (runbooks or RunbookPolicy({})).verify(scope, proposal.evidence_refs)
     cursor.execute(
         """UPDATE enterpriseops_workflow.simulator_deployments
               SET release = rollback_release, revision = revision + 1, healthy = rollback_healthy

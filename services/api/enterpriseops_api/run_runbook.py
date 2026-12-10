@@ -1,42 +1,19 @@
 """Resolve an investigation's current runbook from its authorized proposal."""
-from collections.abc import Callable
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Response
 from google.auth.exceptions import GoogleAuthError
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel
 
 from .approval_api import Credential, _proposal_view, _session, approval_error
 from .deployments import deployment_incident_ids
 from .gcs_runbooks import (
-    RunbookChanged, RunbookEvidence, RunbookMissing, RunbookReadError, RunbookSource, read_configured_runbook,
+    RunbookChanged, RunbookEvidence, RunbookMissing, RunbookReadError, read_configured_runbook,
 )
-from .incident_deployments import IncidentId, ScopeLabel
 
 
-class Binding(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    tenant_id: ScopeLabel
-    environment: ScopeLabel
-    incident_id: IncidentId
-    bucket: str
-    object_name: str
-
-
-Sources = dict[tuple[str, str, str], RunbookSource]
-Reader = Callable[[RunbookSource], RunbookEvidence]
-
-
-def configured_runbooks(raw: str | None) -> Sources:
-    sources: Sources = {}
-    if raw is not None:
-        for item in TypeAdapter(list[Binding]).validate_json(raw):
-            key = (item.tenant_id, item.environment, item.incident_id)
-            if key in sources:
-                raise ValueError("Duplicate incident runbook binding.")
-            sources[key] = RunbookSource(item.bucket, item.object_name)
-    return sources
+from .runbook_policy import Reader, Sources
 
 
 class RunbookView(BaseModel):

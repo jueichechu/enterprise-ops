@@ -16,6 +16,7 @@ from .deployments import read_deployment
 from .github_deployments import GitHubReadError
 from .incident_deployments import INCIDENT_READ, IncidentDeploymentRead, IncidentDeploymentReader
 from .simulator import RollbackRejected, execute_queued_rollback, verify_rollback
+from .runbook_policy import RunbookBlocked, RunbookPolicy, configured_runbooks
 from .workflow_intake import LeaseLost, RunScope, TaskLease, TaskResult, claim_task, complete_task, get_task_result
 
 
@@ -35,7 +36,7 @@ def process_delivery(
     *,
     rollback_executor: UUID | None = None,
     rollback_verifier: UUID | None = None,
-    github_reader: IncidentDeploymentReader | None = None,
+    github_reader: IncidentDeploymentReader | None = None, runbooks: RunbookPolicy | None = None,
 ) -> TaskResult | None:
     lease = claim_task(connection, scope, task_id)
     if lease is None:
@@ -45,7 +46,7 @@ def process_delivery(
     if kind == "execute_approved_rollback":
         if rollback_executor is None or rollback_verifier is None:
             raise ValueError("The rollback worker needs configured executor and verifier identities.")
-        result = _process_rollback(connection, scope, lease, rollback_executor, rollback_verifier, evidence_database)
+        result = _process_rollback(connection, scope, lease, rollback_executor, rollback_verifier, evidence_database, runbooks)
     elif kind == INCIDENT_READ:
         try:
             request = IncidentDeploymentRead.model_validate(lease.request)
@@ -75,12 +76,14 @@ def _read_evidence(scope: RunScope, lease: TaskLease, evidence_database: Path | 
 
 def _process_rollback(
     connection: psycopg.Connection, scope: RunScope, lease: TaskLease, executor_id: UUID, verifier_id: UUID,
-    evidence_database: Path | None,
+    evidence_database: Path | None, runbooks: RunbookPolicy | None,
 ) -> dict[str, JsonValue]:
     try:
-        receipt, proposal = execute_queued_rollback(connection, scope, executor_id, lease, evidence_database=evidence_database)
+        receipt, proposal = execute_queued_rollback(connection, scope, executor_id, lease, evidence_database=evidence_database, runbooks=runbooks)
     except ValidationError:
         return {"outcome": "invalid_request"}
+    except RunbookBlocked as error:
+        return {"outcome": "blocked", "runbook_block": str(error)}
     except RollbackRejected as error:
         blocked = {"outcome": "blocked", "reason": str(error)}
         if error.reason_code is not None:
@@ -121,6 +124,7 @@ def main() -> None:
                 rollback_executor=UUID(executor) if executor else None,
                 rollback_verifier=UUID(verifier) if verifier else None,
                 github_reader=IncidentDeploymentReader.from_environment(),
+                runbooks=RunbookPolicy(configured_runbooks(os.environ.get("ENTERPRISEOPS_RUNBOOK_SOURCES"))),
             )
     except (psycopg.Error, sqlite3.Error, ValueError, GitHubReadError, LeaseLost):
         parser.exit(1, "The workflow delivery could not be completed.\n")

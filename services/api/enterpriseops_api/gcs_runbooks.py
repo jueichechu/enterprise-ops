@@ -150,6 +150,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bucket")
     parser.add_argument("object_name", help="Exact object name within the configured bucket")
+    parser.add_argument("--proposal-reference", action="store_true", help="Print the verified version reference for a rollback proposal")
     args = parser.parse_args()
     try:
         source = RunbookSource(args.bucket, args.object_name)
@@ -158,6 +159,10 @@ def main() -> None:
         parser.exit(1, "Cloud Storage application credentials are unavailable.\n")
     except (RunbookReadError, ValueError) as error:
         parser.exit(1, f"{error}\n")
+    if args.proposal_reference:
+        from .runbook_policy import runbook_reference
+        print(runbook_reference(evidence))
+        return
     print(evidence.model_dump_json(exclude={"text"}, indent=2))
 
 

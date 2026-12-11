@@ -12,12 +12,17 @@ const freshnessLabels: Record<string, string> = {
   unchecked: "Not measured",
 };
 
-export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at" | "freshness" | "key_quality"> }) {
+export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport, "checks" | "schema_ready" | "table" | "etag" | "observed_at" | "freshness" | "key_quality" | "review"> }) {
   const failed = report.checks.filter(check => !check.passed);
   return <>
+      {report.review && <section>
+        <h2>{{ ready: "Ready for integration", blocked: "Integration blocked", incomplete: "Assessment incomplete" }[report.review.status]}</h2>
+        {report.review.actions.length > 0 && <ul>{report.review.actions.map(item =>
+          <li key={item.check}><strong>{checkLabel(item.check)}</strong> · {item.action}</li>)}</ul>}
+      </section>}
       <h2>{failed.length ? "Schema changes needed" : "Schema contract passed"}</h2>
       <p>{report.checks.length - failed.length} of {report.checks.length} schema checks passed.</p>
-      {failed.length > 0 && <section>
+      {!report.review && failed.length > 0 && <section>
         <h3>Required fixes</h3>
         <ul>{failed.map(check => <li key={check.check}>{check.remediation}</li>)}</ul>
       </section>}

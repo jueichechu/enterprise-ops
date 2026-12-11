@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -336,6 +337,10 @@ def main() -> int:
     parser.add_argument("--synthetic", type=Path, help="Use a synthetic table metadata fixture")
     parser.add_argument("--save-for", nargs=3, type=UUID, metavar=("RUN_ID", "ACTION_ID", "ASSESSMENT_ID"),
                         help="Save evidence to a provisioned investigation using ENTERPRISEOPS_READINESS_DSN")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--profile-only", action="store_true", help="Commit the source profile and stop before review")
+    stage.add_argument("--resume", action="store_true", help="Finish from the recorded profile without source access")
+    parser.add_argument("--reviewer-python", type=Path, help="Interpreter with the isolated CrewAI reviewer installed")
     parser.add_argument("--query-project", help="Execute the configured row freshness query in this project")
     parser.add_argument("--dry-run", action="store_true", help="Estimate the freshness query scan and exit")
     args = parser.parse_args()
@@ -343,31 +348,45 @@ def main() -> int:
         parser.error("--dry-run requires --query-project and cannot save an assessment.")
     if args.synthetic and args.query_project:
         parser.error("Choose synthetic evidence or a BigQuery project.")
+    if (args.profile_only or args.resume or args.reviewer_python) and not args.save_for:
+        parser.error("Assessment stages require --save-for.")
+    if args.resume and (args.synthetic or args.query_project):
+        parser.error("Resume uses the recorded source profile.")
+    if args.profile_only and args.reviewer_python:
+        parser.error("Select --reviewer-python when finishing the profile.")
     observation = None
     if args.save_for and not os.environ.get("ENTERPRISEOPS_READINESS_DSN"):
         parser.error("Configure the readiness writer database login before saving.")
     try:
         contract = Contract.model_validate_json(args.contract.read_bytes())
-        if args.synthetic:
-            metadata = Metadata.model_validate_json(args.synthetic.read_bytes())
-        else:
-            credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/bigquery.readonly"])
-            with AuthorizedSession(credentials, max_refresh_attempts=0, refresh_timeout=5) as client:
-                client.trust_env = False
-                metadata = read_table(client, contract.table)
-                if args.query_project:
-                    if args.dry_run or freshness_column(contract, metadata):
-                        observation = query_freshness(client, contract, metadata, args.query_project, dry_run=args.dry_run)
-                        if args.dry_run:
-                            print(json.dumps({"estimated_bytes": observation, "max_bytes_billed": contract.freshness.max_bytes_billed}))
-                            return 0 if observation <= contract.freshness.max_bytes_billed else 1
-                        if read_table(client, contract.table).etag != metadata.etag:
-                            raise ValueError("Table metadata changed during the freshness check.")
-        report = assess(contract, metadata, source="synthetic" if args.synthetic else "live", observation=observation)
+        if not args.resume:
+            if args.synthetic:
+                metadata = Metadata.model_validate_json(args.synthetic.read_bytes())
+            else:
+                credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/bigquery.readonly"])
+                with AuthorizedSession(credentials, max_refresh_attempts=0, refresh_timeout=5) as client:
+                    client.trust_env = False
+                    metadata = read_table(client, contract.table)
+                    if args.query_project:
+                        if args.dry_run or freshness_column(contract, metadata):
+                            observation = query_freshness(client, contract, metadata, args.query_project, dry_run=args.dry_run)
+                            if args.dry_run:
+                                print(json.dumps({"estimated_bytes": observation, "max_bytes_billed": contract.freshness.max_bytes_billed}))
+                                return 0 if observation <= contract.freshness.max_bytes_billed else 1
+                            if read_table(client, contract.table).etag != metadata.etag:
+                                raise ValueError("Table metadata changed during the freshness check.")
+            report = assess(contract, metadata, source="synthetic" if args.synthetic else "live", observation=observation)
         if args.save_for:
-            from .run_readiness import save_report
+            from .readiness_stages import finish_profile, record_profile
             with psycopg.connect(os.environ["ENTERPRISEOPS_READINESS_DSN"], connect_timeout=5) as connection:
-                report = save_report(connection, *args.save_for, report)
+                if not args.resume:
+                    report = record_profile(connection, contract, *args.save_for, report)
+                if args.profile_only:
+                    print(json.dumps({"stage": "profiled", "assessment_id": str(args.save_for[2]), "etag": report["etag"]}))
+                    return 0
+                report = finish_profile(connection, contract, *args.save_for, args.reviewer_python)
+    except subprocess.TimeoutExpired:
+        parser.exit(2, "Review timed out. Resume the saved profile.\n")
     except psycopg.Error:
         parser.exit(2, "Could not persist readiness evidence for this assignment.\n")
     except ValidationError:

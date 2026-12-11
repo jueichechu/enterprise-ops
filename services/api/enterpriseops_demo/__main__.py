@@ -28,7 +28,7 @@ from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
 from enterpriseops_api.bigquery_readiness import Contract, Metadata, assess
-from enterpriseops_api.run_readiness import save_report
+from enterpriseops_api.readiness_stages import finish_profile, record_profile
 from enterpriseops_api.workflow_intake import RunScope, bind_run_scope, scoped_transaction
 from enterpriseops_api.workflow_worker import process_delivery
 
@@ -89,7 +89,7 @@ def temporary_database(directory: Path):
             )
 
 
-def provision(dsn) -> list[DemoRun]:
+def provision(dsn, reviewer_python=None) -> list[DemoRun]:
     with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
         admin.execute("""
             CREATE ROLE demo_migration NOLOGIN;
@@ -105,7 +105,7 @@ def provision(dsn) -> list[DemoRun]:
             admin.execute(migration.read_text())
         admin.execute(Path(__file__).with_name("grants.sql").read_text())
         admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_readiness")
-        admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_reports TO demo_readiness")
+        admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_profiles, enterpriseops_workflow.readiness_reports TO demo_readiness")
         admin.execute("RESET ROLE")
         with admin.transaction():
             runs = [provision_scenario(admin, scenario) for scenario in SCENARIOS]
@@ -123,7 +123,9 @@ def provision(dsn) -> list[DemoRun]:
             for snapshot in history:
                 metadata = Metadata.model_validate_json(snapshot.read_bytes())
                 report = assess(contract, metadata, source="synthetic")
-                save_report(writer, run.scope.run_id, run.action_id, uuid4(), report)
+                assignment = (run.scope.run_id, run.action_id, uuid4())
+                record_profile(writer, contract, *assignment, report)
+                finish_profile(writer, contract, *assignment, reviewer_python)
     return [run for run, _, _ in runs]
 
 
@@ -260,6 +262,7 @@ def main():
     parser.add_argument("--scenario", choices=("standard", "release-evidence-block", "changed-runbook"), default="standard",
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     parser.add_argument("--incident-runtime-python", type=Path, help="Python from the optional incident runtime environment")
+    parser.add_argument("--readiness-python", type=Path, help="Run the bounded readiness reviewer in its CrewAI environment")
     parser.add_argument("--supervisor-python", type=Path, help="Use the supervisor environment to delegate incident observations")
     args = parser.parse_args()
     if args.supervisor_python and not args.incident_runtime_python:
@@ -284,7 +287,7 @@ def main():
     with TemporaryDirectory(prefix="enterpriseops-demo-", dir="/tmp") as temporary, ExitStack() as stack:
         directory = Path(temporary)
         dsn = stack.enter_context(temporary_database(directory))
-        runs = provision(dsn)
+        runs = provision(dsn, args.readiness_python)
         identities = {subject: label for scenario in SCENARIOS for subject, label in (
             (scenario.tenant, scenario.customer), (scenario.tenant + "-proposer", scenario.customer + " proposer"),
         )}

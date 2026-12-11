@@ -246,6 +246,9 @@ const readinessReport = z.object({
   tenant: z.string(), environment: z.string(), source: z.enum(["live", "synthetic"]), observed_at: z.iso.datetime({ offset: true }),
   table: z.object({ projectId: z.string(), datasetId: z.string(), tableId: z.string() }),
   etag: z.string(), schema_ready: z.boolean(),
+  review: z.object({ status: z.enum(["ready", "blocked", "incomplete"]),
+    actions: z.array(z.object({ check: z.string(), action: z.string() })),
+  }).optional(),
   key_quality: z.object({
     column: z.string(), status: z.string(),
     counts: z.object({ rows: z.number().int().nonnegative(), missing: z.number().int().nonnegative(),

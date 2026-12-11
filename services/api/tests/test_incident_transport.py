@@ -13,6 +13,7 @@ import unittest
 from uuid import uuid4
 
 import requests
+from psycopg.conninfo import make_conninfo
 
 from enterpriseops_api.seed import seed
 from enterpriseops_demo.__main__ import API, free_port, provision, serve, temporary_database
@@ -74,6 +75,9 @@ class TransportTest(unittest.TestCase):
                     trace = json.loads(subprocess.check_output(command, env=caller, timeout=45))
                     self.assertEqual(methods, ["SendMessage", "GetTask"])
                     self.assertEqual(trace["status"], "awaiting_review")
+                owner = make_conninfo(dsn("demo_checkpoint_owner"), dbname="incident_checkpoints")
+                subprocess.run([*cli, "setup", "--database", "incident_checkpoints", "--runtime-role", "demo_graph"],
+                               env=env | {"ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN": owner}, check=True, timeout=30)
                 with specialist_service(cli, env) as (url, key):
                     endpoint = f"{url}/runs/{run.scope.run_id}/a2a"
                     get = {"jsonrpc": "2.0", "id": str(uuid4()), "method": "GetTask", "params": {"id": trace["trace_id"]}}

@@ -154,16 +154,28 @@ def main() -> int:
             check.report(service, service in enabled, "API disabled" if service not in enabled else "")
 
         if args.vars:
+            runtime = config.get("incident_runtime")
+            initializer = config.get("checkpoint_initializer")
+            if initializer is not None and runtime is None:
+                raise ValueError("Checkpoint initialization requires incident_runtime.")
             if COMPUTE in enabled:
                 check.check_subnet(region, config["subnet_name"])
             if ARTIFACTS in enabled:
                 for role in ("dashboard", "api"):
                     check.check_image(role, config["images"][role])
+                if runtime is not None:
+                    for role in ("supervisor", "specialist"):
+                        check.check_image(role, runtime[role + "_image"])
             if SECRETS in enabled:
                 secrets = config["secrets"]
                 for role in ("oidc_client", "approvals", "issuer", "proposals"):
                     if role != "proposals" or secrets.get(role) is not None:
                         check.check_secret(role, secrets[role])
+                if runtime is not None:
+                    for role in ("service_key", "checkpoint_dsn"):
+                        check.check_secret(role, runtime[role])
+                if initializer is not None:
+                    check.check_secret("checkpoint owner", initializer["owner_dsn"])
             check.check_oauth_export(args.oauth_client, config["oidc"]["client_id"], callback)
         else:
             if ARTIFACTS in enabled:

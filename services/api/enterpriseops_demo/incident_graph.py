@@ -19,11 +19,15 @@ def initialize(python, runtime_script, origin, dsn):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
     with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
         admin.execute("CREATE ROLE demo_graph LOGIN")
-        admin.execute("CREATE DATABASE incident_checkpoints OWNER demo_graph")
+        admin.execute("CREATE ROLE demo_checkpoint_owner LOGIN")
+        admin.execute("CREATE DATABASE incident_checkpoints OWNER demo_checkpoint_owner")
     graph_env = env | {"ENTERPRISEOPS_API_URL": origin, "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN":
                        make_conninfo(dsn("demo_graph"), dbname="incident_checkpoints")}
     cli = [str(python), str(runtime_script)]
-    subprocess.run([*cli, "setup"], env=graph_env, check=True, timeout=30)
+    owner_env = env | {"ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN":
+                       make_conninfo(dsn("demo_checkpoint_owner"), dbname="incident_checkpoints")}
+    subprocess.run([*cli, "setup", "--database", "incident_checkpoints", "--runtime-role", "demo_graph"],
+                   env=owner_env, check=True, timeout=30)
     return cli, graph_env
 
 

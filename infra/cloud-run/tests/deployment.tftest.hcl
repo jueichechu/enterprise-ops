@@ -151,6 +151,11 @@ run "private_incident_runtime" {
   command = plan
 
   variables {
+    checkpoint_initializer = {
+      database     = "incident_checkpoints"
+      runtime_role = "incident_writer"
+      owner_dsn    = { secret = "checkpoint-owner", version = "2" }
+    }
     incident_runtime = {
       supervisor_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/supervisor@sha256:3333333333333333333333333333333333333333333333333333333333333333"
       specialist_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/incident@sha256:4444444444444444444444444444444444444444444444444444444444444444"
@@ -158,6 +163,17 @@ run "private_incident_runtime" {
       checkpoint_dsn   = { secret = "incident-checkpoints", version = "1" }
       invokers         = ["serviceAccount:caller@example-ops-dev.iam.gserviceaccount.com"]
     }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.checkpoint_init[0].template[0].task_count == 1 &&
+      google_cloud_run_v2_job.checkpoint_init[0].template[0].template[0].max_retries == 0 &&
+      google_cloud_run_v2_job.checkpoint_init[0].template[0].template[0].containers[0].image == var.incident_runtime.specialist_image &&
+      one(google_cloud_run_v2_job.checkpoint_init[0].template[0].template[0].containers[0].env).value_source[0].secret_key_ref[0].version == "2" &&
+      google_secret_manager_secret_iam_member.checkpoint_init[0].secret_id == var.checkpoint_initializer.owner_dsn.secret
+    )
+    error_message = "Use the specialist image, an isolated numbered owner credential and one initialization task."
   }
 
   assert {

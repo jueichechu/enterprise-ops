@@ -18,6 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from langsmith import tracing_context
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 
@@ -164,18 +165,53 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_i
                     "fingerprint": view["fingerprint"], **result}
 
 
+def initialize_checkpoints(dsn, database, runtime_role):
+    if bool(database) != bool(runtime_role):
+        raise ValueError("Specify both the checkpoint database and runtime role.")
+    with psycopg.connect(dsn, autocommit=True, row_factory=dict_row) as conn:
+        conn.execute("SET lock_timeout = '15s'")
+        if database:
+            conn.execute("SET search_path = public")
+        # A waiting transaction can block CREATE INDEX CONCURRENTLY in the active migration.
+        deadline = time.monotonic() + 30
+        while not conn.execute("SELECT pg_try_advisory_lock(hashtext('enterpriseops.checkpoint.setup')) AS acquired").fetchone()["acquired"]:
+            if time.monotonic() >= deadline:
+                raise ValueError("Checkpoint initialization is already running.")
+            time.sleep(0.25)
+        if database:
+            allowed = conn.execute("""
+                SELECT current_database() = %s AND current_user <> rolname
+                    AND rolcanlogin AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+                    AND NOT rolreplication AND NOT rolbypassrls
+                    AND NOT has_schema_privilege(oid, 'public', 'CREATE')
+                    AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid)
+                    AND to_regnamespace('enterpriseops_workflow') IS NULL AS ok
+                FROM pg_roles WHERE rolname = %s
+            """, (database, runtime_role)).fetchone()
+            if not allowed or not allowed["ok"]:
+                raise ValueError("Checkpoint database or runtime role does not match setup scope.")
+        PostgresSaver(conn).setup()
+        if database:
+            conn.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(sql.Identifier(runtime_role)))
+            conn.execute(sql.SQL("GRANT SELECT, INSERT, UPDATE ON checkpoints, checkpoint_blobs, "
+                                 "checkpoint_writes TO {}").format(sql.Identifier(runtime_role)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["setup", "advance", "watch"])
     parser.add_argument("--run-id", type=UUID)
     parser.add_argument("--action-id", type=UUID)
     parser.add_argument("--operation-id", type=UUID, help="Use the authorized supervisor delegation")
+    parser.add_argument("--database", help="Expected dedicated checkpoint database for managed setup")
+    parser.add_argument("--runtime-role", help="Existing checkpoint writer login for managed setup")
     args = parser.parse_args()
+    if args.command != "setup" and (args.database or args.runtime_role):
+        parser.error("--database and --runtime-role apply only to setup")
     try:
         dsn = os.environ["ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"]
         if args.command == "setup":
-            with PostgresSaver.from_conn_string(dsn) as saver:
-                saver.setup()
+            initialize_checkpoints(dsn, args.database, args.runtime_role)
             return
         if not args.run_id or not args.action_id:
             parser.error("advance requires --run-id and --action-id")
@@ -192,6 +228,8 @@ def main():
     except httpx.HTTPStatusError as error:
         sys.exit(f"Incident API returned HTTP {error.response.status_code}.")
     except (httpx.RequestError, psycopg.Error, KeyError, ValueError):
+        if args.command == "setup":
+            sys.exit("Could not initialize incident checkpoints. Check the database, role and migration access.")
         sys.exit("Could not advance the authorized incident. Check API access and checkpoint configuration.")
 
 

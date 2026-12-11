@@ -10,6 +10,8 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from cloud_identity import runtime_auth
+
 import httpx
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
@@ -122,7 +124,7 @@ def validate_origin(origin):
 def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_id=None, inspect_only=False):
     validate_origin(origin)
     path = f"/v1/approval-runs/{run_id}/proposals/{action_id}"
-    with httpx.Client(base_url=origin, headers={"Authorization": f"Bearer {token}"},
+    with httpx.Client(base_url=origin, auth=runtime_auth(origin), headers={"Authorization": f"Bearer {token}"},
                       follow_redirects=False, trust_env=False, timeout=8) as client:
         # Authenticate even on terminal replay. Derive the checkpoint scope from the API.
         view = client.get(path).raise_for_status().json()

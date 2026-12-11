@@ -23,12 +23,19 @@ def validate_origin(origin):
         raise ValueError("Invalid API origin.")
 
 
+def outbound_auth(origin):
+    if "ENTERPRISEOPS_RUNTIME_AUTH" in os.environ:
+        from cloud_identity import runtime_auth
+        return runtime_auth(origin)
+    return None
+
+
 async def remote_observation(origin, receipt, token):
     validate_origin(origin)
     path = f"/runs/{receipt['run_id']}/a2a"
     headers = {"Authorization": f"Bearer {token}", "X-EnterpriseOps-Service": os.environ["ENTERPRISEOPS_SPECIALIST_KEY"],
                "A2A-Version": "1.0"}
-    async with httpx.AsyncClient(base_url=origin, headers=headers, trust_env=False, follow_redirects=False,
+    async with httpx.AsyncClient(base_url=origin, auth=outbound_auth(origin), headers=headers, trust_env=False, follow_redirects=False,
                                  timeout=45) as client:
         async def rpc(method, params):
             rpc_id = str(uuid4())
@@ -63,13 +70,14 @@ async def remote_observation(origin, receipt, token):
         return part["data"]
 
 
-async def delegate(runtime_python, run_id, action_id, operation_id, specialist_url=None):
+async def delegate(runtime_python, run_id, action_id, operation_id, specialist_url=None, *, token=None):
     origin = os.environ["ENTERPRISEOPS_API_URL"]
     validate_origin(origin)
-    token = os.environ["ENTERPRISEOPS_REVIEW_TOKEN"]
+    if token is None:
+        token = os.environ["ENTERPRISEOPS_REVIEW_TOKEN"]
     path = f"/v1/approval-runs/{run_id}/proposals/{action_id}/incident-delegations"
     payload = {"operation_id": str(operation_id)}
-    async with httpx.AsyncClient(base_url=origin, headers={"Authorization": f"Bearer {token}"},
+    async with httpx.AsyncClient(base_url=origin, auth=outbound_auth(origin), headers={"Authorization": f"Bearer {token}"},
                                  timeout=8, trust_env=False, follow_redirects=False) as api:
         receipt = (await api.post(path, json=payload)).raise_for_status().json()
         if (receipt["run_id"], receipt["action_id"], receipt["operation_id"]) != (str(run_id), str(action_id), str(operation_id)):
@@ -79,6 +87,8 @@ async def delegate(runtime_python, run_id, action_id, operation_id, specialist_u
         else:
             child_env = {key: os.environ[key] for key in ("PATH", "HOME", "ENTERPRISEOPS_API_URL",
                          "ENTERPRISEOPS_REVIEW_TOKEN", "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN")}
+            if "ENTERPRISEOPS_RUNTIME_AUTH" in os.environ:
+                child_env["ENTERPRISEOPS_RUNTIME_AUTH"] = os.environ["ENTERPRISEOPS_RUNTIME_AUTH"]
             program = Path(__file__).resolve().parents[1] / "incident" / "incident_runtime.py"
             child = await asyncio.create_subprocess_exec(
                 runtime_python, str(program), "advance", "--run-id", str(run_id), "--action-id", str(action_id),
@@ -114,10 +124,10 @@ async def delegate(runtime_python, run_id, action_id, operation_id, specialist_u
         return result
 
 
-async def run(args):
+async def run(args, *, token=None):
     class IncidentSupervisor(BaseAgent):
         async def _run_async_impl(self, ctx):
-            result = await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id, args.specialist_url)
+            result = await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id, args.specialist_url, token=token)
             yield Event(invocation_id=ctx.invocation_id, author=self.name,
                         content=types.Content(role="model", parts=[types.Part(text=json.dumps(result))]))
 

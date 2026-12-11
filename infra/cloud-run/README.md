@@ -51,3 +51,10 @@ terraform -chdir=infra/cloud-run fmt -check -recursive
 terraform -chdir=infra/cloud-run validate
 terraform -chdir=infra/cloud-run test
 ```
+
+
+### Private incident runtimes
+
+The optional `incident_runtime` input takes digest-pinned `supervisor_image` and `specialist_image`, numbered secret references for `service_key` and `checkpoint_dsn`, and named service-account `invokers`. Build the supervisor from the `services` context with `-f services/supervisor/Dockerfile` from the repository root. Build the specialist from `services/incident`. Initialize the dedicated checkpoint database with `incident_runtime.py setup`; apply migration 0011 and provision the run-scoped delegation grant in the business database.
+
+From the internal network, POST to `{supervisor_uri}/runs/{run_id}/actions/{action_id}/observations/{operation_id}`. Send the Cloud Run ID token for that origin in `X-Serverless-Authorization` and the scoped run session in `Authorization`. Reuse the operation ID when retrying. Both runtimes invoke the private business API; only the specialist reads the checkpoint secret.

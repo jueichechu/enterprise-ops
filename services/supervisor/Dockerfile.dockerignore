@@ -1,0 +1,7 @@
+**
+!supervisor/
+!supervisor/requirements.txt
+!supervisor/supervisor.py
+!supervisor/service.py
+!incident/
+!incident/cloud_identity.py

@@ -87,3 +87,17 @@ class TransportTest(unittest.TestCase):
                                            headers=other_headers, json=get, timeout=5)
                     self.assertEqual(denied.status_code, 404)
                     self.assertNotIn(trace["fingerprint"], denied.text)
+                    port = free_port()
+                    supervisor = f"http://127.0.0.1:{port}"
+                    supervisor_env = {k: v for k, v in env.items() if k != "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"}
+                    supervisor_env.update(ENTERPRISEOPS_SPECIALIST_URL=url, ENTERPRISEOPS_SPECIALIST_KEY=key)
+                    with serve([os.environ["EOPS_TEST_SUPERVISOR"], "-m", "uvicorn", "service:from_environment",
+                                "--factory", "--port", str(port), "--no-access-log"], API.parent / "supervisor",
+                               supervisor_env, supervisor + "/health", Event()):
+                        observation = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{trace['operation_id']}"
+                        self.assertEqual(requests.post(observation, timeout=5).status_code, 401)
+                        self.assertEqual(requests.post(observation, headers=other_headers, timeout=10).status_code, 401)
+                        replay = requests.post(observation, headers={"Authorization": headers["Authorization"]}, timeout=30)
+                        self.assertEqual(replay.status_code, 200, replay.text)
+                        self.assertEqual(replay.json(), trace)
+                        self.assertEqual(replay.headers["Cache-Control"], "no-store")

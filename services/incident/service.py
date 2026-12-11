@@ -17,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from cloud_identity import runtime_auth
 from incident_runtime import advance, validate_origin
 
 
@@ -33,6 +34,7 @@ STATES = {
 def from_environment():
     origin = os.environ["ENTERPRISEOPS_API_URL"]
     validate_origin(origin)
+    runtime_auth(origin)
     dsn = os.environ["ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"]
     service_key = os.environ["ENTERPRISEOPS_SPECIALIST_KEY"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", service_key):
@@ -79,7 +81,7 @@ def from_environment():
             else:
                 return reply("error", {"code": -32601, "message": "Unsupported method."})
             token = bearer[1]
-            async with httpx.AsyncClient(base_url=origin, trust_env=False, follow_redirects=False, timeout=8) as api:
+            async with httpx.AsyncClient(base_url=origin, auth=runtime_auth(origin), trust_env=False, follow_redirects=False, timeout=8) as api:
                 receipt = (await api.get(f"/v1/approval-runs/{run_id}/incident-delegations/{child_id}",
                                          headers={"Authorization": "Bearer " + token})).raise_for_status().json()
             if str(child_id) != receipt["child_id"] or str(run_id) != receipt["run_id"]:

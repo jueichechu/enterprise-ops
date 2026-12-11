@@ -146,3 +146,50 @@ run "reject_subnet_without_private_google_access" {
 
   expect_failures = [google_cloud_run_v2_service.dashboard]
 }
+
+run "private_incident_runtime" {
+  command = plan
+
+  variables {
+    incident_runtime = {
+      supervisor_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/supervisor@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      specialist_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/incident@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      service_key      = { secret = "incident-service-key", version = "1" }
+      checkpoint_dsn   = { secret = "incident-checkpoints", version = "1" }
+      invokers         = ["serviceAccount:caller@example-ops-dev.iam.gserviceaccount.com"]
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_cloud_run_v2_service_iam_member.runtime_api_invokers)) == toset(["supervisor", "specialist"]) &&
+      length(google_cloud_run_v2_service_iam_member.specialist_invoker) == 1 &&
+      toset(keys(google_cloud_run_v2_service_iam_member.supervisor_invoker)) == var.incident_runtime.invokers
+    )
+    error_message = "Only named runtime identities should receive invocation grants."
+  }
+}
+
+run "runtime_secret_isolation" {
+  command = plan
+  module { source = "./modules/private-runtime" }
+  variables {
+    name                = "test-sup"
+    subnet              = "cloud-run-west"
+    image               = "example"
+    env                 = { ENTERPRISEOPS_RUNTIME_AUTH = "cloud-run" }
+    secrets             = { ENTERPRISEOPS_SPECIALIST_KEY = { secret = "service-key", version = "3" } }
+    deletion_protection = false
+  }
+  assert {
+    condition = (
+      google_cloud_run_v2_service.runtime.ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY" &&
+      !google_cloud_run_v2_service.runtime.invoker_iam_disabled &&
+      google_cloud_run_v2_service.runtime.template[0].vpc_access[0].egress == "ALL_TRAFFIC" &&
+      google_cloud_run_v2_service.runtime.scaling[0].max_instance_count == 1 &&
+      keys(google_secret_manager_secret_iam_member.runtime) == ["ENTERPRISEOPS_SPECIALIST_KEY"] &&
+      google_secret_manager_secret_iam_member.runtime["ENTERPRISEOPS_SPECIALIST_KEY"].secret_id == "service-key"
+    )
+    error_message = "Runtime services require internal ingress and grants scoped to the selected secrets."
+  }
+}

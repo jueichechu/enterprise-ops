@@ -3,3 +3,4 @@
 !requirements.txt
 !incident_runtime.py
 !service.py
+!cloud_identity.py

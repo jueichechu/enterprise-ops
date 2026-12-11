@@ -15,6 +15,7 @@ from .models import DeploymentEvidence
 from .run_runbook import create_runbook_router
 from .gcs_runbooks import read_configured_runbook
 from .runbook_policy import Reader, RunbookPolicy, Sources, configured_runbooks
+from .readiness_delegations import create_readiness_delegation_router
 from .run_readiness import create_readiness_router
 from .run_deployment_evidence import create_run_deployment_router
 
@@ -36,6 +37,7 @@ def create_app(
         ))
         app.include_router(create_runbook_router(approval_dsn, runbook_sources or {}, runbook_reader, runbook_origin))
         app.include_router(create_delegation_router(approval_dsn))
+        app.include_router(create_readiness_delegation_router(approval_dsn))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))

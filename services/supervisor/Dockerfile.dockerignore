@@ -5,3 +5,9 @@
 !supervisor/service.py
 !incident/
 !incident/cloud_identity.py
+!supervisor/readiness.py
+!api/
+!api/enterpriseops_api/
+!api/enterpriseops_api/readiness_review.py
+!readiness/
+!readiness/requirements.txt

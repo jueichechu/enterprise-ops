@@ -39,3 +39,6 @@ GRANT UPDATE (release, revision, healthy) ON enterpriseops_workflow.simulator_de
 GRANT SELECT ON enterpriseops_workflow.readiness_reports TO demo_review;
 GRANT SELECT ON enterpriseops_workflow.incident_supervisors TO demo_review;
 GRANT SELECT, INSERT ON enterpriseops_workflow.incident_delegations TO demo_review;
+GRANT SELECT ON enterpriseops_workflow.readiness_profiles TO demo_review;
+GRANT INSERT ON enterpriseops_workflow.readiness_reports TO demo_review;
+GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_readiness_assignment(uuid,uuid,uuid) TO demo_review;

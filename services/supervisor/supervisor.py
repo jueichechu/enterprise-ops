@@ -125,20 +125,27 @@ async def delegate(runtime_python, run_id, action_id, operation_id, specialist_u
 
 
 async def run(args, *, token=None):
-    class IncidentSupervisor(BaseAgent):
+    async def observe():
+        return await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id, args.specialist_url, token=token)
+
+    return await run_delegation("incident_supervisor", args.operation_id, "Advance assigned incident", observe)
+
+
+async def run_delegation(agent_name, operation_id, instruction, operation):
+    class Supervisor(BaseAgent):
         async def _run_async_impl(self, ctx):
-            result = await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id, args.specialist_url, token=token)
+            result = await operation()
             yield Event(invocation_id=ctx.invocation_id, author=self.name,
                         content=types.Content(role="model", parts=[types.Part(text=json.dumps(result))]))
 
-    runner = InMemoryRunner(agent=IncidentSupervisor(name="incident_supervisor"), app_name="enterpriseops")
+    runner = InMemoryRunner(agent=Supervisor(name=agent_name), app_name="enterpriseops")
     try:
-        session = await runner.session_service.create_session(app_name="enterpriseops", user_id=str(args.operation_id))
+        session = await runner.session_service.create_session(app_name="enterpriseops", user_id=str(operation_id))
         async for event in runner.run_async(user_id=session.user_id, session_id=session.id,
-                new_message=types.Content(role="user", parts=[types.Part(text="Advance assigned incident")])):
-            if event.author == "incident_supervisor" and event.content:
+                new_message=types.Content(role="user", parts=[types.Part(text=instruction)])):
+            if event.author == agent_name and event.content:
                 return json.loads(event.content.parts[0].text)
-        raise ValueError("Supervisor returned no incident result.")
+        raise ValueError("Supervisor returned no result.")
     finally:
         await runner.close()
 

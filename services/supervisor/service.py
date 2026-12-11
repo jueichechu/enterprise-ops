@@ -1,4 +1,4 @@
-"""Private, single-observation HTTP entry point for the incident supervisor."""
+"""Run assigned incident observations and readiness reviews through the private supervisor."""
 from argparse import Namespace
 import asyncio
 import os
@@ -10,35 +10,48 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from readiness import review_assessment
 from supervisor import outbound_auth, run, validate_origin
 
 
 def from_environment():
-    specialist = os.environ["ENTERPRISEOPS_SPECIALIST_URL"]
-    validate_origin(specialist)
+    specialist = os.environ.get("ENTERPRISEOPS_SPECIALIST_URL")
+    reviewer = os.environ.get("ENTERPRISEOPS_READINESS_PYTHON")
+    if not specialist and not reviewer:
+        raise ValueError("Configure an incident specialist or readiness reviewer.")
     validate_origin(os.environ["ENTERPRISEOPS_API_URL"])
-    outbound_auth(specialist)
     outbound_auth(os.environ["ENTERPRISEOPS_API_URL"])
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", os.environ.get("ENTERPRISEOPS_SPECIALIST_KEY", "")):
-        raise ValueError("Configure the specialist service key.")
+    if specialist:
+        validate_origin(specialist)
+        outbound_auth(specialist)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", os.environ.get("ENTERPRISEOPS_SPECIALIST_KEY", "")):
+            raise ValueError("Configure the specialist service key.")
 
-    async def observe(request: Request):
+    async def dispatch(request: Request):
         headers = {"Cache-Control": "no-store"}
         bearer = re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})", request.headers.get("Authorization", ""))
         if not bearer:
             return JSONResponse({"detail": "A scoped run session is required."}, 401, headers=headers)
-        args = Namespace(**request.path_params, specialist_url=specialist, runtime_python=None)
         try:
-            result = await asyncio.wait_for(run(args, token=bearer[1]), timeout=50)
+            if "assessment_id" in request.path_params:
+                operation = review_assessment(**request.path_params, token=bearer[1], interpreter=reviewer)
+            else:
+                args = Namespace(**request.path_params, specialist_url=specialist, runtime_python=None)
+                operation = run(args, token=bearer[1])
+            result = await asyncio.wait_for(operation, timeout=50)
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            return JSONResponse({"detail": "Incident observation unavailable."},
+            return JSONResponse({"detail": "Assigned operation unavailable."},
                                 status if status in (401, 403, 404, 409) else 503, headers=headers)
-        except (ValueError, KeyError, httpx.RequestError, TimeoutError):
-            return JSONResponse({"detail": "Could not confirm incident observation."}, 503, headers=headers)
+        except (ValueError, KeyError, OSError, httpx.RequestError):
+            return JSONResponse({"detail": "Could not confirm the assigned operation."}, 503, headers=headers)
         return JSONResponse(result, headers=headers)
 
-    return Starlette(routes=[
-        Route("/runs/{run_id:uuid}/actions/{action_id:uuid}/observations/{operation_id:uuid}", observe, methods=["POST"]),
-        Route("/health", lambda request: JSONResponse({"status": "ok"})),
-    ])
+    routes = [Route("/health", lambda request: JSONResponse({"status": "ok"}))]
+    if specialist:
+        routes.append(Route("/runs/{run_id:uuid}/actions/{action_id:uuid}/observations/{operation_id:uuid}",
+                            dispatch, methods=["POST"]))
+    if reviewer:
+        routes.append(Route("/runs/{run_id:uuid}/actions/{action_id:uuid}/readiness/{assessment_id:uuid}",
+                            dispatch, methods=["POST"]))
+    return Starlette(routes=routes)

@@ -20,6 +20,7 @@ from urllib.request import build_opener, ProxyHandler
 from uuid import UUID, uuid4
 
 import psycopg
+import requests
 from psycopg.conninfo import make_conninfo
 
 from enterpriseops_demo.runbooks import demo_policy
@@ -89,7 +90,7 @@ def temporary_database(directory: Path):
             )
 
 
-def provision(dsn, reviewer_python=None) -> list[DemoRun]:
+def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRun]:
     with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
         admin.execute("""
             CREATE ROLE demo_migration NOLOGIN;
@@ -125,8 +126,28 @@ def provision(dsn, reviewer_python=None) -> list[DemoRun]:
                 report = assess(contract, metadata, source="synthetic")
                 assignment = (run.scope.run_id, run.action_id, uuid4())
                 record_profile(writer, contract, *assignment, report)
-                finish_profile(writer, contract, *assignment, reviewer_python)
+                if pending_reviews is None:
+                    finish_profile(writer, contract, *assignment, reviewer_python)
+                else:
+                    pending_reviews.append((run, assignment[2]))
     return [run for run, _, _ in runs]
+
+
+def assign_readiness(dsn, run, assessment_id):
+    from .incident_graph import session_token
+
+    subject = run.scope.tenant_id + "-readiness"
+    with psycopg.connect(dsn("demo_admin")) as admin:
+        admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
+            (issuer, subject, tenant_id, environment, run_id, principal_id) VALUES (%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (issuer,subject,run_id) DO NOTHING""", (ISSUER, subject, *run.scope.key, uuid4()))
+        admin.execute("""INSERT INTO enterpriseops_workflow.readiness_reviewers
+            (tenant_id,environment,run_id,action_id,assessment_id,principal_id)
+            SELECT tenant_id, environment, run_id, %s, %s, principal_id
+            FROM enterpriseops_workflow.identity_run_memberships
+            WHERE issuer=%s AND subject=%s AND run_id=%s ON CONFLICT DO NOTHING""",
+            (run.action_id, assessment_id, ISSUER, subject, run.scope.run_id))
+    return session_token(run, dsn, subject)
 
 
 def provision_scenario(
@@ -263,10 +284,10 @@ def main():
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     parser.add_argument("--incident-runtime-python", type=Path, help="Python from the optional incident runtime environment")
     parser.add_argument("--readiness-python", type=Path, help="Run the bounded readiness reviewer in its CrewAI environment")
-    parser.add_argument("--supervisor-python", type=Path, help="Use the supervisor environment to delegate incident observations")
+    parser.add_argument("--supervisor-python", type=Path, help="Delegate configured incident and readiness work through the supervisor")
     args = parser.parse_args()
-    if args.supervisor_python and not args.incident_runtime_python:
-        parser.error("--supervisor-python requires --incident-runtime-python")
+    if args.supervisor_python and not (args.incident_runtime_python or args.readiness_python):
+        parser.error("--supervisor-python requires --incident-runtime-python or --readiness-python")
     if os.name != "posix" or os.geteuid() == 0 or not all(which(command) for command in ("initdb", "pg_ctl", "node")):
         parser.error("Use a non-root Unix account with PostgreSQL server tools and Node.js on PATH.")
     if not NEXT.is_file() or not (WEB / ".next/BUILD_ID").is_file():
@@ -287,7 +308,8 @@ def main():
     with TemporaryDirectory(prefix="enterpriseops-demo-", dir="/tmp") as temporary, ExitStack() as stack:
         directory = Path(temporary)
         dsn = stack.enter_context(temporary_database(directory))
-        runs = provision(dsn, args.readiness_python)
+        pending = [] if args.supervisor_python and args.readiness_python else None
+        runs = provision(dsn, args.readiness_python, pending_reviews=pending)
         identities = {subject: label for scenario in SCENARIOS for subject, label in (
             (scenario.tenant, scenario.customer), (scenario.tenant + "-proposer", scenario.customer + " proposer"),
         )}
@@ -304,6 +326,15 @@ def main():
                 "ENTERPRISEOPS_SESSION_ISSUER_DSN": dsn("demo_identity"), "ENTERPRISEOPS_OIDC_JWKS_URL": identity_url + "/keys",
             }, api_url + "/health", stop,
         ))
+        if pending:
+            from .incident_graph import supervisor_service
+            with supervisor_service(args.supervisor_python, api_url, reviewer_python=args.readiness_python) as supervisor:
+                for run, assessment_id in pending:
+                    token = assign_readiness(dsn, run, assessment_id)
+                    url = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/readiness/{assessment_id}"
+                    with requests.post(url, headers={"Authorization": "Bearer " + token},
+                                       allow_redirects=False, timeout=55) as reply:
+                        reply.raise_for_status()
         web = stack.enter_context(serve(
             ["node", str(NEXT), "start", "--hostname", "127.0.0.1", "--port", str(web_port)],
             WEB, os.environ | identity | {

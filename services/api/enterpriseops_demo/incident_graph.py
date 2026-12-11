@@ -57,13 +57,16 @@ def specialist_service(cli, graph_env):
 
 
 @contextmanager
-def supervisor_service(python, api_origin, specialist):
+def supervisor_service(python, api_origin, specialist=None, reviewer_python=None):
     from .__main__ import free_port, serve
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
-    env.update(ENTERPRISEOPS_API_URL=api_origin, ENTERPRISEOPS_SPECIALIST_URL=specialist[0],
-               ENTERPRISEOPS_SPECIALIST_KEY=specialist[1])
+    env["ENTERPRISEOPS_API_URL"] = api_origin
+    if specialist:
+        env.update(ENTERPRISEOPS_SPECIALIST_URL=specialist[0], ENTERPRISEOPS_SPECIALIST_KEY=specialist[1])
+    if reviewer_python:
+        env["ENTERPRISEOPS_READINESS_PYTHON"] = str(Path(reviewer_python).absolute())
     with serve([str(Path(python).absolute()), "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
                 "--host", "127.0.0.1", "--no-access-log"], Path(__file__).resolve().parents[2] / "supervisor",
                env, origin + "/health", Event()):

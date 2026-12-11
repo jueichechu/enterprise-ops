@@ -1,0 +1,22 @@
+{
+  "northstar-commerce": [
+    ["Why did checkout run out of database connections?", ["incidents/INC-1011", "runbooks/pool.md"]],
+    ["How should we investigate a second card charge?", ["incidents/INC-1013", "runbooks/payments.md"]],
+    ["Which subscriber left the price out of date?", ["incidents/INC-1017", "runbooks/catalog.md"]],
+    ["The carrier stopped acknowledging shipment messages", ["incidents/INC-1020"]],
+    ["Which import shifted settlement dates?", ["incidents/INC-1024"]],
+    ["Free slots but requests still time out following deployment", ["incidents/INC-1029"]],
+    ["What explains checkout timeouts?", ["incidents/INC-1011", "incidents/INC-1029", "runbooks/pool.md"]],
+    ["A shopper was billed twice", ["incidents/INC-1013", "runbooks/payments.md"]]
+  ],
+  "contoso-retail": [
+    ["Which rollback restored inventory reservations?", ["incidents/INC-2004", "runbooks/reservation.md"]],
+    ["A terminal submitted the same barcode batch twice", ["incidents/INC-2007", "runbooks/scanner.md"]],
+    ["Why do stock snapshots appear in the future?", ["incidents/INC-2011"]],
+    ["How do we catch up on late replenishment updates?", ["incidents/INC-2015", "runbooks/receiving.md"]],
+    ["A register still prints an expired tax code", ["incidents/INC-2018"]],
+    ["Why is stock still on hold after cancellation?", ["incidents/INC-2023"]],
+    ["Which evidence explains problems with inventory holds?", ["incidents/INC-2004", "incidents/INC-2023", "runbooks/reservation.md"]],
+    ["The till charged the wrong levy", ["incidents/INC-2018"]]
+  ]
+}

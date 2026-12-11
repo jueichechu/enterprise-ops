@@ -1,0 +1,44 @@
+[
+  {
+    "id": "INC-2004",
+    "title": "Reservation adapter connection churn",
+    "symptom": "Inventory holds timed out after an adapter release.",
+    "cause": "A connection reset on every reservation call exhausted the request deadline.",
+    "resolution": "Rolled back the adapter and verified inventory holds."
+  },
+  {
+    "id": "INC-2007",
+    "title": "Barcode scan duplication",
+    "symptom": "Two stock movements appeared for one barcode scan.",
+    "cause": "A handheld terminal resent its batch without its original sequence number.",
+    "resolution": "Matched terminal receipts and reconciled duplicate movements."
+  },
+  {
+    "id": "INC-2011",
+    "title": "Store clock drift",
+    "symptom": "Inventory snapshots appeared to arrive in the future.",
+    "cause": "The store clock drifted ahead of the warehouse clock.",
+    "resolution": "Corrected the time source and validated snapshot timestamps."
+  },
+  {
+    "id": "INC-2015",
+    "title": "Replenishment feed lag",
+    "symptom": "Warehouse replenishment updates arrived after the receiving window.",
+    "cause": "A paused feed consumer left a backlog of shipment updates.",
+    "resolution": "Resumed consumption and verified the receiving watermark."
+  },
+  {
+    "id": "INC-2018",
+    "title": "Tax mapping mismatch",
+    "symptom": "Register receipts used an obsolete regional tax code.",
+    "cause": "The register mapping referenced an expired jurisdiction revision.",
+    "resolution": "Published the corrected mapping and sampled new receipts."
+  },
+  {
+    "id": "INC-2023",
+    "title": "Inventory hold leakage",
+    "symptom": "Stock stayed reserved after orders were cancelled.",
+    "cause": "The cancellation handler omitted the inventory release event.",
+    "resolution": "Replayed missing release events and counted open holds."
+  }
+]

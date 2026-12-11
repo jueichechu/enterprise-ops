@@ -42,3 +42,4 @@ GRANT SELECT, INSERT ON enterpriseops_workflow.incident_delegations TO demo_revi
 GRANT SELECT ON enterpriseops_workflow.readiness_profiles TO demo_review;
 GRANT INSERT ON enterpriseops_workflow.readiness_reports TO demo_review;
 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_readiness_assignment(uuid,uuid,uuid) TO demo_review;
+GRANT SELECT ON enterpriseops_workflow.investigation_sources TO demo_review;

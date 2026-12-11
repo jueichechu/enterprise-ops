@@ -1,0 +1,37 @@
+import Link from "next/link";
+import { cookies } from "next/headers";
+import { notFound } from "next/navigation";
+import { approvalCookie, approvalPath, searchInvestigation } from "@/lib/run-approvals";
+
+export default async function IncidentSearch({ params, searchParams }: {
+  params: Promise<{ runId: string; actionId: string }>;
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
+  const { runId, actionId } = await params;
+  const path = approvalPath(runId, actionId);
+  if (!path) notFound();
+  const { q } = await searchParams;
+  const query = typeof q === "string" ? q.trim() : "";
+  const token = (await cookies()).get(approvalCookie)?.value;
+  const result = token && query && query.length <= 300 ? await searchInvestigation(runId, actionId, query, token) : null;
+  return <main className="standard-page">
+    <Link href={`${path}/investigation`}>Run investigation</Link>
+    <h1 className="page-title">Search incident history</h1>
+    {!token ? <p role="status">Open the assigned investigation to start a review session.</p> : <>
+      <form method="get">
+        <label htmlFor="source-query">Search synthetic incident records and runbooks</label>
+        <div><input id="source-query" name="q" type="search" maxLength={300} required defaultValue={query} />{" "}
+          <button className="button" type="submit">Search</button></div>
+      </form>
+      {query.length > 300 && <p role="status">Use a query of 300 characters or fewer.</p>}
+      {result && (!result.ok ? <p role="status">Search is unavailable for this investigation.</p>
+        : result.value.length === 0 ? <p role="status">No matching sources.</p>
+        : <ol>{result.value.map(hit => <li key={hit.source_ref}>
+          <h2>{hit.title}</h2><p>{hit.excerpt}</p>
+          <details><summary>{hit.source_kind === "incident" ? "Incident record" : "Runbook"} source</summary>
+            <p style={{ overflowWrap: "anywhere" }}>{hit.source_ref}<br />SHA-256 {hit.source_version}</p>
+          </details>
+        </li>)}</ol>)}
+    </>}
+  </main>;
+}

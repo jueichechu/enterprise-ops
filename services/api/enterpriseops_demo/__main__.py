@@ -33,6 +33,7 @@ from enterpriseops_api.readiness_stages import finish_profile, record_profile
 from enterpriseops_api.workflow_intake import RunScope, bind_run_scope, scoped_transaction
 from enterpriseops_api.workflow_worker import process_delivery
 
+from .retrieval import index_sources
 from .identity import CLIENT_ID, ISSUER, provider
 
 API = Path(__file__).resolve().parents[1]
@@ -98,6 +99,7 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRu
             CREATE ROLE demo_review LOGIN;
             CREATE ROLE demo_identity LOGIN;
             CREATE ROLE demo_readiness LOGIN;
+            CREATE ROLE demo_search_writer LOGIN;
             CREATE ROLE demo_worker LOGIN;
             GRANT CREATE ON DATABASE postgres TO demo_migration;
             SET ROLE demo_migration;
@@ -107,6 +109,8 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRu
         admin.execute(Path(__file__).with_name("grants.sql").read_text())
         admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_readiness")
         admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_profiles, enterpriseops_workflow.readiness_reports TO demo_readiness")
+        admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_search_writer")
+        admin.execute("GRANT SELECT, INSERT, DELETE ON enterpriseops_workflow.investigation_sources TO demo_search_writer")
         admin.execute("RESET ROLE")
         with admin.transaction():
             runs = [provision_scenario(admin, scenario) for scenario in SCENARIOS]
@@ -116,6 +120,8 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRu
                 publish_rollback(proposals, run.scope, proposer, proposal)
     examples = API / "examples" / "readiness"
     for run, _, _ in runs:
+        with psycopg.connect(dsn("demo_search_writer")) as indexer:
+            index_sources(indexer, run)
         fixture = {"northstar-commerce": "northstar", "contoso-retail": "contoso"}[run.scope.tenant_id]
         contract = Contract.model_validate_json((examples / f"{fixture}.contract.json").read_bytes())
         history = sorted(examples.glob(f"{fixture}.*.metadata.json"))

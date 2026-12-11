@@ -1,0 +1,225 @@
+{
+  "method": "postgres-english-lexical-v1",
+  "source": "synthetic",
+  "labels_sha256": "bf066a9932f5bd66719df1ef114322580fe62badbde8710d785d32028a859501",
+  "corpus_sha256": "a574da2e09fa5904543479e6c42c635fad6458815c2b34b0ea1a1ceebb9a7aeb",
+  "source_counts": {
+    "northstar-commerce": 9,
+    "contoso-retail": 9
+  },
+  "query_count": 16,
+  "macro_recall_at_5": 0.875,
+  "queries": [
+    {
+      "tenant": "northstar-commerce",
+      "query": "Why did checkout run out of database connections?",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1011",
+        "northstar-commerce/runbooks/pool.md"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1011",
+        "northstar-commerce/incidents/INC-1029",
+        "northstar-commerce/runbooks/pool.md",
+        "northstar-commerce/incidents/INC-1013"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "How should we investigate a second card charge?",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1013",
+        "northstar-commerce/runbooks/payments.md"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1013",
+        "northstar-commerce/runbooks/payments.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "Which subscriber left the price out of date?",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1017",
+        "northstar-commerce/runbooks/catalog.md"
+      ],
+      "retrieved": [
+        "northstar-commerce/runbooks/catalog.md",
+        "northstar-commerce/incidents/INC-1017"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "The carrier stopped acknowledging shipment messages",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1020"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1020"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "Which import shifted settlement dates?",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1024"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1024",
+        "northstar-commerce/runbooks/payments.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "Free slots but requests still time out following deployment",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1029"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1029",
+        "northstar-commerce/incidents/INC-1011",
+        "northstar-commerce/runbooks/pool.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "What explains checkout timeouts?",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1011",
+        "northstar-commerce/incidents/INC-1029",
+        "northstar-commerce/runbooks/pool.md"
+      ],
+      "retrieved": [
+        "northstar-commerce/incidents/INC-1029",
+        "northstar-commerce/incidents/INC-1011",
+        "northstar-commerce/runbooks/pool.md",
+        "northstar-commerce/incidents/INC-1013"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "northstar-commerce",
+      "query": "A shopper was billed twice",
+      "relevant": [
+        "northstar-commerce/incidents/INC-1013",
+        "northstar-commerce/runbooks/payments.md"
+      ],
+      "retrieved": [],
+      "recall_at_5": 0.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "Which rollback restored inventory reservations?",
+      "relevant": [
+        "contoso-retail/incidents/INC-2004",
+        "contoso-retail/runbooks/reservation.md"
+      ],
+      "retrieved": [
+        "contoso-retail/runbooks/reservation.md",
+        "contoso-retail/incidents/INC-2004",
+        "contoso-retail/incidents/INC-2023",
+        "contoso-retail/incidents/INC-2011",
+        "contoso-retail/runbooks/scanner.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "A terminal submitted the same barcode batch twice",
+      "relevant": [
+        "contoso-retail/incidents/INC-2007",
+        "contoso-retail/runbooks/scanner.md"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2007",
+        "contoso-retail/runbooks/scanner.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "Why do stock snapshots appear in the future?",
+      "relevant": [
+        "contoso-retail/incidents/INC-2011"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2011",
+        "contoso-retail/runbooks/scanner.md",
+        "contoso-retail/incidents/INC-2007",
+        "contoso-retail/incidents/INC-2023"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "How do we catch up on late replenishment updates?",
+      "relevant": [
+        "contoso-retail/incidents/INC-2015",
+        "contoso-retail/runbooks/receiving.md"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2015",
+        "contoso-retail/runbooks/receiving.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "A register still prints an expired tax code",
+      "relevant": [
+        "contoso-retail/incidents/INC-2018"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2018"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "Why is stock still on hold after cancellation?",
+      "relevant": [
+        "contoso-retail/incidents/INC-2023"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2023",
+        "contoso-retail/runbooks/scanner.md",
+        "contoso-retail/incidents/INC-2004",
+        "contoso-retail/incidents/INC-2007",
+        "contoso-retail/runbooks/reservation.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "Which evidence explains problems with inventory holds?",
+      "relevant": [
+        "contoso-retail/incidents/INC-2004",
+        "contoso-retail/incidents/INC-2023",
+        "contoso-retail/runbooks/reservation.md"
+      ],
+      "retrieved": [
+        "contoso-retail/incidents/INC-2023",
+        "contoso-retail/incidents/INC-2004",
+        "contoso-retail/runbooks/reservation.md",
+        "contoso-retail/incidents/INC-2011",
+        "contoso-retail/runbooks/scanner.md"
+      ],
+      "recall_at_5": 1.0
+    },
+    {
+      "tenant": "contoso-retail",
+      "query": "The till charged the wrong levy",
+      "relevant": [
+        "contoso-retail/incidents/INC-2018"
+      ],
+      "retrieved": [],
+      "recall_at_5": 0.0
+    }
+  ]
+}

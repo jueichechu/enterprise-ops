@@ -1,0 +1,44 @@
+[
+  {
+    "id": "INC-1011",
+    "title": "Checkout connection pool exhaustion",
+    "symptom": "Connection acquisition timed out while checkout traffic was steady.",
+    "cause": "Idle database connections held every pool slot.",
+    "resolution": "Recycled idle connections and checked pool headroom."
+  },
+  {
+    "id": "INC-1013",
+    "title": "Duplicate payment capture",
+    "symptom": "Customers saw a second card charge after a checkout retry.",
+    "cause": "The capture worker discarded the original payment idempotency key.",
+    "resolution": "Reconciled duplicate captures against processor receipts."
+  },
+  {
+    "id": "INC-1017",
+    "title": "Catalog cache invalidation lag",
+    "symptom": "The storefront showed an obsolete price after a catalog update.",
+    "cause": "An invalidation subscriber was paused.",
+    "resolution": "Resumed the subscriber and compared catalog revisions."
+  },
+  {
+    "id": "INC-1020",
+    "title": "Delayed shipment notifications",
+    "symptom": "Shipment messages accumulated in the outbox.",
+    "cause": "An expired carrier credential prevented acknowledgments.",
+    "resolution": "Renewed the carrier credential and drained the notification backlog."
+  },
+  {
+    "id": "INC-1024",
+    "title": "Receipt timestamp offset",
+    "symptom": "Daily receipt totals fell into the wrong settlement window.",
+    "cause": "The import treated a local timestamp as UTC.",
+    "resolution": "Replayed the affected import with an explicit timezone."
+  },
+  {
+    "id": "INC-1029",
+    "title": "Checkout connection timeout after release",
+    "symptom": "Checkout calls timed out after a deployment even with free pool slots.",
+    "cause": "The new connection deadline was shorter than upstream latency.",
+    "resolution": "Restored the previous release and verified request latency."
+  }
+]

@@ -226,6 +226,7 @@ function RunInvestigation({ view, evidence, activity, unavailable, releaseEviden
           <div className="inline-actions">
             <Link href={path} className="button primary">Review rollback</Link>
             <Link href={`${path}/runbook`} prefetch={false} className="button text">Open incident runbook</Link>
+            <Link href={`${path}/search`} className="button text">Search incident history</Link>
             <Link href={`${path}/readiness`} className="button text">View saved readiness reports</Link>
             <Link href={`${path}/activity`} className="button text">View run activity</Link>
           </div>

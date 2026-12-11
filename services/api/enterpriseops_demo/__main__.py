@@ -25,6 +25,7 @@ from psycopg.conninfo import make_conninfo
 
 from enterpriseops_demo.runbooks import demo_policy
 from enterpriseops_api.runbook_policy import runbook_reference
+from enterpriseops_api.embeddings import SentenceEncoder
 from enterpriseops_api.deployments import deployment_record_id
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import RollbackProposal, publish_rollback
@@ -91,8 +92,10 @@ def temporary_database(directory: Path):
             )
 
 
-def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRun]:
+def provision(dsn, reviewer_python=None, *, pending_reviews=None, encoder=None) -> list[DemoRun]:
     with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
+        if encoder:
+            admin.execute("CREATE EXTENSION vector WITH SCHEMA public")
         admin.execute("""
             CREATE ROLE demo_migration NOLOGIN;
             CREATE ROLE demo_proposer LOGIN;
@@ -111,6 +114,10 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRu
         admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_profiles, enterpriseops_workflow.readiness_reports TO demo_readiness")
         admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_search_writer")
         admin.execute("GRANT SELECT, INSERT, DELETE ON enterpriseops_workflow.investigation_sources TO demo_search_writer")
+        if encoder:
+            admin.execute((API / "optional/investigation_vectors.sql").read_text())
+            admin.execute("GRANT SELECT ON enterpriseops_workflow.investigation_vectors TO demo_review")
+            admin.execute("GRANT INSERT ON enterpriseops_workflow.investigation_vectors TO demo_search_writer")
         admin.execute("RESET ROLE")
         with admin.transaction():
             runs = [provision_scenario(admin, scenario) for scenario in SCENARIOS]
@@ -121,7 +128,7 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None) -> list[DemoRu
     examples = API / "examples" / "readiness"
     for run, _, _ in runs:
         with psycopg.connect(dsn("demo_search_writer")) as indexer:
-            index_sources(indexer, run)
+            index_sources(indexer, run, encoder)
         fixture = {"northstar-commerce": "northstar", "contoso-retail": "contoso"}[run.scope.tenant_id]
         contract = Contract.model_validate_json((examples / f"{fixture}.contract.json").read_bytes())
         history = sorted(examples.glob(f"{fixture}.*.metadata.json"))
@@ -289,6 +296,7 @@ def main():
     parser.add_argument("--scenario", choices=("standard", "release-evidence-block", "changed-runbook"), default="standard",
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     parser.add_argument("--incident-runtime-python", type=Path, help="Python from the optional incident runtime environment")
+    parser.add_argument("--embedding-dir", type=Path, help="Enable pgvector search with pinned local model files")
     parser.add_argument("--readiness-python", type=Path, help="Run the bounded readiness reviewer in its CrewAI environment")
     parser.add_argument("--supervisor-python", type=Path, help="Delegate configured incident and readiness work through the supervisor")
     args = parser.parse_args()
@@ -315,7 +323,8 @@ def main():
         directory = Path(temporary)
         dsn = stack.enter_context(temporary_database(directory))
         pending = [] if args.supervisor_python and args.readiness_python else None
-        runs = provision(dsn, args.readiness_python, pending_reviews=pending)
+        model_dir = args.embedding_dir.resolve() if args.embedding_dir else None
+        runs = provision(dsn, args.readiness_python, pending_reviews=pending, encoder=SentenceEncoder(model_dir) if model_dir else None)
         identities = {subject: label for scenario in SCENARIOS for subject, label in (
             (scenario.tenant, scenario.customer), (scenario.tenant + "-proposer", scenario.customer + " proposer"),
         )}
@@ -326,6 +335,7 @@ def main():
         api = stack.enter_context(serve(
             [sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory", "--host", "127.0.0.1", "--port",
              str(api_port), "--no-access-log"], API, os.environ | identity | {
+                **({"ENTERPRISEOPS_EMBEDDING_DIR": str(model_dir)} if model_dir else {}),
                 "ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK": "1" if args.scenario == "changed-runbook" else "0",
                 "ENTERPRISEOPS_EVIDENCE_DB": str(evidence), "ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"),
                 "ENTERPRISEOPS_PROPOSALS_DSN": dsn("demo_proposer"),
@@ -344,6 +354,7 @@ def main():
         web = stack.enter_context(serve(
             ["node", str(NEXT), "start", "--hostname", "127.0.0.1", "--port", str(web_port)],
             WEB, os.environ | identity | {
+                **({"ENTERPRISEOPS_VECTOR_SEARCH": "1"} if model_dir else {}),
                 "ENTERPRISEOPS_WEB_ORIGIN": origin, "ENTERPRISEOPS_API_URL": api_url,
                 "ENTERPRISEOPS_OIDC_AUTHORIZATION_URL": identity_url + "/authorize",
                 "ENTERPRISEOPS_OIDC_TOKEN_URL": identity_url + "/token", "ENTERPRISEOPS_OIDC_CLIENT_SECRET": client_secret,

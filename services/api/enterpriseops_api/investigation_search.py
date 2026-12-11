@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel
 
-from .approval_api import Credential, _proposal_view, _session
+from .approval_api import Credential, _proposal_view, _session, approval_error
+from .embeddings import MODEL_ID, SentenceEncoder
 from .workflow_intake import RunScope
 
 
@@ -37,15 +38,41 @@ def search(cursor, scope: RunScope, action_id: UUID, query: str) -> list[SearchH
             for ref, kind, version, title, excerpt in rows]
 
 
-def create_search_router(dsn: str):
+def vector_search(cursor, scope, action_id, query, encoder):
+    # Materialize the authorized corpus before computing distances; incomplete versions fail closed.
+    rows = cursor.execute("""
+        WITH scoped AS MATERIALIZED (
+            SELECT s.source_ref, s.source_kind, s.source_version, s.title, left(s.body, 320) AS excerpt, v.embedding
+              FROM enterpriseops_workflow.investigation_sources s
+              LEFT JOIN (SELECT * FROM enterpriseops_workflow.investigation_vectors WHERE model_id=%s) v
+                USING (tenant_id, environment, run_id, action_id, source_ref, source_version)
+             WHERE (s.tenant_id,s.environment,s.run_id,s.action_id)=(%s,%s,%s,%s)
+        )
+        SELECT source_ref, source_kind, source_version, title, excerpt,
+               bool_and(embedding IS NOT NULL) OVER () AS complete
+          FROM scoped
+         ORDER BY embedding OPERATOR(public.<=>) %s::public.vector, source_ref COLLATE "C"
+         LIMIT 5""", (MODEL_ID, *scope.key, action_id, encoder.encode(query))).fetchall()
+    if any(not row[5] for row in rows):
+        raise approval_error(503, "The vector index is incomplete for this investigation.")
+    return [SearchHit(source_ref=ref, source_kind=kind, source_version=version, title=title, excerpt=excerpt)
+            for ref, kind, version, title, excerpt, _ in rows]
+
+
+def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
     router = APIRouter()
 
     @router.get("/v1/approval-runs/{run_id}/proposals/{action_id}/search", operation_id="searchInvestigationSources")
     def lookup(run_id: UUID, action_id: UUID, q: Annotated[str, Query(min_length=1, max_length=300)],
-               credentials: Credential, response: Response) -> list[SearchHit]:
+               credentials: Credential, response: Response, method: Literal["lexical", "vector"] = "lexical") -> list[SearchHit]:
         with _session(dsn, run_id, credentials) as (cursor, session):
             _proposal_view(cursor, session, action_id)
-            hits = search(cursor, session.scope, action_id, q)
+            if method == "vector":
+                if encoder is None:
+                    raise approval_error(503, "Vector search is not configured.")
+                hits = vector_search(cursor, session.scope, action_id, q, encoder)
+            else:
+                hits = search(cursor, session.scope, action_id, q)
         response.headers["Cache-Control"] = "no-store"
         return hits
 

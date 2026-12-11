@@ -10,6 +10,7 @@ from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
 from .incident_delegations import create_delegation_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
+from .embeddings import SentenceEncoder
 from .investigation_search import create_search_router
 from .investigation_activity import create_investigation_activity_router
 from .models import DeploymentEvidence
@@ -25,7 +26,7 @@ IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=1
 
 
 def create_app(
-    database: Path, *, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
+    database: Path, *, encoder: SentenceEncoder | None = None, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
     runbook_sources: Sources | None = None, runbook_reader: Reader = read_configured_runbook,
     runbook_origin: Literal["gcs", "synthetic"] = "gcs",
     github_sources: DeploymentSources | None = None, proposal_dsn: str | None = None,
@@ -39,7 +40,7 @@ def create_app(
         app.include_router(create_runbook_router(approval_dsn, runbook_sources or {}, runbook_reader, runbook_origin))
         app.include_router(create_delegation_router(approval_dsn))
         app.include_router(create_readiness_delegation_router(approval_dsn))
-        app.include_router(create_search_router(approval_dsn))
+        app.include_router(create_search_router(approval_dsn, encoder))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))
@@ -76,6 +77,7 @@ def environment_app(runbook_sources: Sources, runbook_reader: Reader = read_conf
                     runbook_origin: Literal["gcs", "synthetic"] = "gcs") -> FastAPI:
     return create_app(
         Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
+        encoder=SentenceEncoder(Path(model_dir)) if (model_dir := os.environ.get("ENTERPRISEOPS_EMBEDDING_DIR")) else None,
         approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
         proposal_dsn=os.environ.get("ENTERPRISEOPS_PROPOSALS_DSN"),
         identity=IdentityConfig.from_environment(),

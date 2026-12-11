@@ -5,15 +5,17 @@ import { approvalCookie, approvalPath, searchInvestigation } from "@/lib/run-app
 
 export default async function IncidentSearch({ params, searchParams }: {
   params: Promise<{ runId: string; actionId: string }>;
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; method?: string | string[] }>;
 }) {
   const { runId, actionId } = await params;
   const path = approvalPath(runId, actionId);
   if (!path) notFound();
-  const { q } = await searchParams;
+  const { q, method } = await searchParams;
+  const vectorEnabled = process.env.ENTERPRISEOPS_VECTOR_SEARCH === "1";
+  const selected = vectorEnabled && method === "vector" ? "vector" : "lexical";
   const query = typeof q === "string" ? q.trim() : "";
   const token = (await cookies()).get(approvalCookie)?.value;
-  const result = token && query && query.length <= 300 ? await searchInvestigation(runId, actionId, query, token) : null;
+  const result = token && query && query.length <= 300 ? await searchInvestigation(runId, actionId, query, token, selected) : null;
   return <main className="standard-page">
     <Link href={`${path}/investigation`}>Run investigation</Link>
     <h1 className="page-title">Search incident history</h1>
@@ -21,6 +23,11 @@ export default async function IncidentSearch({ params, searchParams }: {
       <form method="get">
         <label htmlFor="source-query">Search synthetic incident records and runbooks</label>
         <div><input id="source-query" name="q" type="search" maxLength={300} required defaultValue={query} />{" "}
+          {vectorEnabled && <label>Match by{" "}
+            <select name="method" defaultValue={selected}>
+              <option value="lexical">Keywords</option><option value="vector">Meaning</option>
+            </select>{" "}
+          </label>}
           <button className="button" type="submit">Search</button></div>
       </form>
       {query.length > 300 && <p role="status">Use a query of 300 characters or fewer.</p>}

@@ -53,3 +53,39 @@ class InvestigationSearchTest(unittest.TestCase):
                 denied = lookup("payment capture")
                 self.assertEqual(denied.status_code, 401)
                 self.assertEqual(denied.headers["Cache-Control"], "no-store")
+
+    @unittest.skipUnless(os.environ.get("EOPS_TEST_EMBEDDING_DIR"), "requires pinned model files and pgvector")
+    def test_vector_scope_version_and_revocation(self):
+        from enterpriseops_api.embeddings import SentenceEncoder
+        encoder = SentenceEncoder(Path(os.environ["EOPS_TEST_EMBEDDING_DIR"]))
+        with TemporaryDirectory(dir="/tmp") as tmp, temporary_database(Path(tmp)) as dsn:
+            north, south = provision(dsn, encoder=encoder)
+            token = session_token(north, dsn, north.scope.tenant_id)
+            headers = {"Authorization": "Bearer " + token}
+            path = f"/v1/approval-runs/{north.scope.run_id}/proposals/{north.action_id}/search"
+            params = {"q": "The shopper was billed twice", "method": "vector"}
+            with TestClient(create_app(Path(tmp) / "ledger", approval_dsn=dsn("demo_review"), encoder=encoder)) as client:
+                hits = client.get(path, params=params, headers=headers).json()
+                self.assertEqual(len(hits), 5)
+                self.assertTrue(all(h["source_ref"].startswith("northstar-commerce/") for h in hits))
+                self.assertEqual(client.get(path, params=params).status_code, 401)
+                self.assertEqual(client.get(path.replace(str(north.scope.run_id), str(south.scope.run_id)),
+                                            params=params, headers=headers).status_code, 401)
+                self.assertEqual(client.get(path.replace(str(north.action_id), str(uuid4())),
+                                            params=params, headers=headers).status_code, 404)
+                with psycopg.connect(dsn("demo_admin")) as admin:
+                    admin.execute("""UPDATE enterpriseops_workflow.investigation_vectors SET source_version=%s
+                                    WHERE run_id=%s AND source_ref=%s""",
+                                 ("0" * 64, north.scope.run_id, hits[-1]["source_ref"]))
+                self.assertEqual(client.get(path, params=params, headers=headers).status_code, 503)
+                kept = [row for row in sources(north.scope.tenant_id) if row[0] != hits[0]["source_ref"]]
+                with patch("enterpriseops_demo.retrieval.sources", return_value=kept):
+                    with psycopg.connect(dsn("demo_search_writer")) as writer:
+                        index_sources(writer, north, encoder)
+                refreshed = client.get(path, params=params, headers=headers).json()
+                self.assertEqual(len(refreshed), 5)
+                self.assertNotIn(hits[0]["source_ref"], [h["source_ref"] for h in refreshed])
+                with psycopg.connect(dsn("demo_admin")) as admin:
+                    admin.execute("UPDATE enterpriseops_workflow.approval_run_sessions SET revoked_at=now() WHERE token_digest=%s",
+                                  (sha256(token.encode()).digest(),))
+                self.assertEqual(client.get(path, params=params, headers=headers).status_code, 401)

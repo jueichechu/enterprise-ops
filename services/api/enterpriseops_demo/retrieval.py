@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from enterpriseops_api.embeddings import MODEL_ID
 from enterpriseops_api.workflow_intake import scoped_transaction
 
 
@@ -25,11 +26,13 @@ def sources(tenant):
         yield f"{tenant}/runbooks/{path.name}", "runbook", sha256(raw).hexdigest(), title.removeprefix("# "), body.strip()
 
 
-def index_sources(connection, run):
+def index_sources(connection, run, encoder=None):
     if run.scope.environment != "demo":
         raise ValueError("Synthetic search sources require a demo run.")
     rows = list(sources(run.scope.tenant_id))
     key = (*run.scope.key, run.action_id)
+    vectors = [(ref, version, MODEL_ID, encoder.encode(title + "\n" + body))
+               for ref, _, version, title, body in rows] if encoder else []
     with scoped_transaction(connection, run.scope), connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(run.action_id),))
         cursor.execute("""DELETE FROM enterpriseops_workflow.investigation_sources
@@ -37,3 +40,7 @@ def index_sources(connection, run):
         cursor.executemany("""INSERT INTO enterpriseops_workflow.investigation_sources
             (tenant_id, environment, run_id, action_id, source_ref, source_kind, source_version, title, body)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", [(*key, *row) for row in rows])
+        if vectors:
+            cursor.executemany("""INSERT INTO enterpriseops_workflow.investigation_vectors
+                (tenant_id,environment,run_id,action_id,source_ref,source_version,model_id,embedding)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s::public.vector)""", [(*key, *row) for row in vectors])

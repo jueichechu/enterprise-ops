@@ -52,19 +52,38 @@ def specialist_service(cli, graph_env):
         yield origin, key
 
 
-def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None):
+@contextmanager
+def supervisor_service(python, api_origin, specialist):
+    from .__main__ import free_port, serve
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
+    env.update(ENTERPRISEOPS_API_URL=api_origin, ENTERPRISEOPS_SPECIALIST_URL=specialist[0],
+               ENTERPRISEOPS_SPECIALIST_KEY=specialist[1])
+    with serve([str(Path(python).absolute()), "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
+                "--host", "127.0.0.1", "--no-access-log"], Path(__file__).resolve().parents[2] / "supervisor",
+               env, origin + "/health", Event()):
+        yield origin
+
+
+def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None, *, supervisor_url=None):
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
                          (issuer, subject, tenant_id, environment, run_id, principal_id)
                          VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (issuer, subject, run_id) DO NOTHING""", (ISSUER, subject, *run.scope.key, uuid4()))
-        if supervisor_python:
+        if supervisor_python or supervisor_url:
             admin.execute("""INSERT INTO enterpriseops_workflow.incident_supervisors
                 SELECT tenant_id, environment, run_id, principal_id FROM enterpriseops_workflow.identity_run_memberships
                  WHERE issuer=%s AND subject=%s AND run_id=%s ON CONFLICT DO NOTHING""",
                           (ISSUER, subject, run.scope.run_id))
     token = session_token(run, dsn, subject)
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]
+    if supervisor_url:
+        caller = {k: v for k, v in graph_env.items() if not k.startswith("ENTERPRISEOPS_")}
+        caller.update(ENTERPRISEOPS_SUPERVISOR_URL=supervisor_url, ENTERPRISEOPS_REVIEW_TOKEN=token)
+        command[1] = str(Path(cli[1]).with_name("observe.py"))
+        return [*command, "--operation-id", str(uuid4())], caller
     if supervisor_python:
         program = Path(cli[1]).parents[1] / "supervisor" / "supervisor.py"
         transport = ["--specialist-url", specialist[0]] if specialist else ["--runtime-python", cli[0]]
@@ -83,8 +102,9 @@ def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None
     cli, env = initialize(python, runtime_script, origin, dsn)
     with ExitStack() as stack:
         specialist = stack.enter_context(specialist_service(cli, env)) if supervisor_python else None
+        supervisor = stack.enter_context(supervisor_service(supervisor_python, origin, specialist)) if specialist else None
         for run in runs:
-            command, session_env = run_command(cli, env, run, dsn, "watch", supervisor_python, specialist)
+            command, session_env = run_command(cli, env, run, dsn, "watch", supervisor_url=supervisor)
             process = stack.enter_context(subprocess.Popen(command, env=session_env))
             stack.callback(process.terminate)
         yield

@@ -20,7 +20,7 @@ from enterpriseops_demo.incident_graph import initialize, run_command, specialis
 
 
 @contextmanager
-def lose_first_reply(target):
+def lose_first_reply(target, *, lost_results=None):
     methods = []
 
     class DropReply(BaseHTTPRequestHandler):
@@ -28,13 +28,15 @@ def lose_first_reply(target):
             pass
 
         def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            method = json.loads(body)["method"]
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            method = json.loads(body)["method"] if body else self.path
             reply = requests.post(target + self.path, data=body, timeout=30, headers={
-                name: self.headers[name] for name in ("Authorization", "X-EnterpriseOps-Service", "A2A-Version", "Content-Type")
+                name: self.headers[name] for name in ("Authorization", "X-EnterpriseOps-Service", "A2A-Version", "Content-Type") if name in self.headers
             })
             methods.append(method)
             if len(methods) == 1:
+                if lost_results is not None:
+                    lost_results.append(reply.json())
                 self.connection.shutdown(socket.SHUT_RDWR)
                 self.close_connection = True
                 return
@@ -101,3 +103,22 @@ class TransportTest(unittest.TestCase):
                         self.assertEqual(replay.status_code, 200, replay.text)
                         self.assertEqual(replay.json(), trace)
                         self.assertEqual(replay.headers["Cache-Control"], "no-store")
+                        lost_results = []
+                        with lose_first_reply(supervisor, lost_results=lost_results) as (interrupted, attempts):
+                            cmd, scoped = run_command(cli, env, run, dsn, "advance", supervisor_url=interrupted)
+                            self.assertEqual({k for k in scoped if k.startswith("ENTERPRISEOPS_")},
+                                             {"ENTERPRISEOPS_SUPERVISOR_URL", "ENTERPRISEOPS_REVIEW_TOKEN"})
+                            result = json.loads(subprocess.check_output(cmd, env=scoped, timeout=45))
+                            operation = f"/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{cmd[-1]}"
+                            self.assertEqual(attempts, [operation, operation])
+                            self.assertEqual(lost_results, [result])
+                            self.assertEqual(result["operation_id"], cmd[-1])
+                            self.assertEqual(result["status"], "awaiting_review")
+                            resumed = subprocess.check_output(cmd, env=scoped, timeout=30)
+                            self.assertEqual(result, json.loads(resumed))
+                            denied = subprocess.run(cmd, env=scoped | {"ENTERPRISEOPS_REVIEW_TOKEN":
+                                other["ENTERPRISEOPS_REVIEW_TOKEN"]}, capture_output=True, timeout=15)
+                            self.assertNotEqual(denied.returncode, 0)
+                            self.assertEqual(denied.stdout, b"")
+                            self.assertIn(b"401", denied.stderr)
+                            self.assertEqual(attempts, [operation] * 4)

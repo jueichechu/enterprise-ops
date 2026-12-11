@@ -16,7 +16,7 @@ import requests
 
 from enterpriseops_api.seed import seed
 from .__main__ import API, free_port, provision, run_pending_rollbacks, serve, temporary_database
-from .incident_graph import initialize, run_command, session_token, specialist_service
+from .incident_graph import initialize, run_command, session_token, specialist_service, supervisor_service
 
 
 def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None:
@@ -32,9 +32,10 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
     with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
                 "--host", "127.0.0.1", "--port", str(port)], API, api_env, origin + "/health", Event()), ExitStack() as stack:
         specialist = stack.enter_context(specialist_service(cli, graph_env)) if supervisor_python else None
+        supervisor = stack.enter_context(supervisor_service(supervisor_python, origin, specialist)) if specialist else None
         previous_token = None
         for run in runs:
-            command, session_env = run_command(cli, graph_env, run, dsn, "advance", supervisor_python, specialist)
+            command, session_env = run_command(cli, graph_env, run, dsn, "advance", supervisor_url=supervisor)
             token = session_env["ENTERPRISEOPS_REVIEW_TOKEN"]
 
             def advance():

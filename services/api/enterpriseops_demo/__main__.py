@@ -260,7 +260,10 @@ def main():
     parser.add_argument("--scenario", choices=("standard", "release-evidence-block", "changed-runbook"), default="standard",
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     parser.add_argument("--incident-runtime-python", type=Path, help="Python from the optional incident runtime environment")
+    parser.add_argument("--supervisor-python", type=Path, help="Use the supervisor environment to delegate incident observations")
     args = parser.parse_args()
+    if args.supervisor_python and not args.incident_runtime_python:
+        parser.error("--supervisor-python requires --incident-runtime-python")
     if os.name != "posix" or os.geteuid() == 0 or not all(which(command) for command in ("initdb", "pg_ctl", "node")):
         parser.error("Use a non-root Unix account with PostgreSQL server tools and Node.js on PATH.")
     if not NEXT.is_file() or not (WEB / ".next/BUILD_ID").is_file():
@@ -310,7 +313,7 @@ def main():
         if args.incident_runtime_python:
             from .incident_graph import watch_runs
             stack.enter_context(watch_runs(args.incident_runtime_python.absolute(),
-                API.parent / "incident" / "incident_runtime.py", api_url, dsn, runs))
+                API.parent / "incident" / "incident_runtime.py", api_url, dsn, runs, args.supervisor_python))
         worker = stack.enter_context(psycopg.connect(dsn("demo_worker")))
         print(f"Open {origin}/incidents and sign in as a fictional reviewer.", flush=True)
         demonstrate_evidence_block = args.scenario == "release-evidence-block"

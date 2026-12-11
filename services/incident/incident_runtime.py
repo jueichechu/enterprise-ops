@@ -111,7 +111,7 @@ def incident_graph(client, path, fingerprint, saver):
     return graph.compile(checkpointer=saver)
 
 
-def advance(origin, token, dsn, run_id, action_id):
+def advance(origin, token, dsn, run_id, action_id, operation_id=None):
     url = urlsplit(origin)
     if (url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
             or not url.hostname or not (url.scheme == "https" or
@@ -124,6 +124,12 @@ def advance(origin, token, dsn, run_id, action_id):
         view = client.get(path).raise_for_status().json()
         scope = [origin.rstrip("/"), view["tenant_id"], view["environment"], str(run_id), str(action_id), view["fingerprint"]]
         thread = sha256(json.dumps(scope).encode()).hexdigest()
+        if operation_id:
+            receipt = client.post(path + "/incident-delegations", json={"operation_id": str(operation_id)}).raise_for_status().json()
+            if (receipt["fingerprint"], receipt["run_id"], receipt["action_id"], receipt["operation_id"]) != (
+                    view["fingerprint"], str(run_id), str(action_id), str(operation_id)):
+                raise ValueError("Delegation scope changed.")
+            thread = str(UUID(receipt["child_id"]))
         config = {"configurable": {"thread_id": thread}}
         with psycopg.connect(dsn, autocommit=True, prepare_threshold=0, row_factory=dict_row) as conn:
             conn.execute("SET lock_timeout = '5s'")
@@ -139,7 +145,11 @@ def advance(origin, token, dsn, run_id, action_id):
             current = client.get(path).raise_for_status().json()
             if current["fingerprint"] != view["fingerprint"]:
                 raise ValueError("Proposal changed; advance the current version.")
-            return {"trace_id": thread, "run_id": str(run_id), "action_id": str(action_id),
+            if operation_id:
+                final = client.post(path + "/incident-delegations", json={"operation_id": str(operation_id)}).raise_for_status().json()
+                if final != receipt:
+                    raise ValueError("Delegation changed before result delivery.")
+            return {**({"operation_id": str(operation_id)} if operation_id else {}), "trace_id": thread, "run_id": str(run_id), "action_id": str(action_id),
                     "fingerprint": view["fingerprint"], **result}
 
 
@@ -148,6 +158,7 @@ def main():
     parser.add_argument("command", choices=["setup", "advance", "watch"])
     parser.add_argument("--run-id", type=UUID)
     parser.add_argument("--action-id", type=UUID)
+    parser.add_argument("--operation-id", type=UUID, help="Use the authorized supervisor delegation")
     args = parser.parse_args()
     try:
         dsn = os.environ["ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"]
@@ -160,7 +171,7 @@ def main():
         previous = None
         while True:
             result = advance(os.environ["ENTERPRISEOPS_API_URL"], os.environ["ENTERPRISEOPS_REVIEW_TOKEN"],
-                             dsn, args.run_id, args.action_id)
+                             dsn, args.run_id, args.action_id, args.operation_id)
             if result != previous:
                 print(json.dumps(result), flush=True)
             if args.command != "watch" or result["status"] not in ("awaiting_review", "awaiting_worker"):

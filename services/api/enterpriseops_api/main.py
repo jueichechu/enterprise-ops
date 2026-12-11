@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Path as PathParam, Response
 from .approval_api import create_approval_router
 from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
+from .incident_delegations import create_delegation_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
 from .investigation_activity import create_investigation_activity_router
 from .models import DeploymentEvidence
@@ -34,6 +35,7 @@ def create_app(
             runbooks=RunbookPolicy(runbook_sources or {}, runbook_reader),
         ))
         app.include_router(create_runbook_router(approval_dsn, runbook_sources or {}, runbook_reader, runbook_origin))
+        app.include_router(create_delegation_router(approval_dsn))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))
         app.include_router(create_investigation_activity_router(approval_dsn, github_sources or {}))

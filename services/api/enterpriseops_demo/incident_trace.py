@@ -7,6 +7,7 @@ from secrets import token_urlsafe
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from uuid import UUID
 from threading import Event
 
 import psycopg
@@ -17,7 +18,7 @@ from .__main__ import API, free_port, provision, run_pending_rollbacks, serve, t
 from .incident_graph import initialize, run_command, session_token
 
 
-def rehearse(python: Path, directory: Path, dsn) -> None:
+def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None:
     runs = provision(dsn)
     ledger = directory / "evidence.sqlite3"
     seed(ledger)
@@ -31,13 +32,23 @@ def rehearse(python: Path, directory: Path, dsn) -> None:
                 "--host", "127.0.0.1", "--port", str(port)], API, api_env, origin + "/health", Event()):
         previous_token = None
         for run in runs:
-            command, session_env = run_command(cli, graph_env, run, dsn, "advance")
+            command, session_env = run_command(cli, graph_env, run, dsn, "advance", supervisor_python)
             token = session_env["ENTERPRISEOPS_REVIEW_TOKEN"]
 
             def advance():
                 return json.loads(subprocess.check_output(command, env=session_env, timeout=30))
 
+            if supervisor_python:
+                endpoint = f"{origin}/v1/approval-runs/{run.scope.run_id}/proposals/{run.action_id}/incident-delegations"
+                receipt = requests.post(endpoint, headers={"Authorization": f"Bearer {token}"},
+                                        json={"operation_id": command[-1]}, timeout=5)
+                receipt.raise_for_status()
+                # The supervisor receives only the original operation ID after this response is lost.
             trace = advance()
+            if supervisor_python:
+                assert trace["trace_id"] == receipt.json()["child_id"]
+                assert trace["operation_id"] == command[-1]
+                assert UUID(trace["trace_id"])
             if run == runs[0]:
                 assert trace["status"] == "awaiting_review"
                 assert advance() == trace
@@ -73,9 +84,10 @@ def rehearse(python: Path, directory: Path, dsn) -> None:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-python", required=True, type=Path)
+    parser.add_argument("--supervisor-python", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(dir="/tmp", prefix="eops-incident-") as temp, temporary_database(Path(temp)) as dsn:
-        rehearse(args.runtime_python.absolute(), Path(temp), dsn)
+        rehearse(args.runtime_python.absolute(), Path(temp), dsn, args.supervisor_python)
 
 
 if __name__ == "__main__":

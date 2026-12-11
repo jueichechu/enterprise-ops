@@ -162,6 +162,34 @@ class ApprovalApiTest(unittest.TestCase):
                          denied.json()["detail"])
         self.assertEqual(self.target(), ("v2.8.1", 1, 0))
 
+    def test_delegation_replay_requires_current_grant_and_same_proposal(self):
+        supervisor = uuid4()
+        headers = self.credentials(principal=supervisor)
+        endpoint = self.path + "/incident-delegations"
+        request = {"operation_id": str(uuid4())}
+
+        def submit():
+            return self.client.post(endpoint, headers=headers, json=request)
+
+        self.assertEqual(submit().status_code, 403)
+        with self.database.connect(ADMIN) as admin:
+            admin.execute("INSERT INTO enterpriseops_workflow.incident_supervisors VALUES (%s,%s,%s,%s)",
+                          (*self.scope.key, supervisor))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: submit(), range(4)))
+        self.assertEqual([r.status_code for r in results], [200] * 4)
+        receipt = results[0].json()
+        self.assertTrue(all(r.json() == receipt for r in results))
+        self.assertEqual(receipt["fingerprint"], self.fingerprint)
+        self.assertEqual(receipt["operation_id"], request["operation_id"])
+        self.assertEqual(self.client.post(endpoint, headers=self.credentials(), json=request).status_code, 403)
+        with self.database.connect(SIMULATOR) as proposer:
+            publish_rollback(proposer, self.scope, self.proposer, self.proposal.model_copy(update={"version": 2}))
+        self.assertEqual(submit().status_code, 409)
+        with self.database.connect(ADMIN) as admin:
+            admin.execute("DELETE FROM enterpriseops_workflow.incident_supervisors WHERE run_id=%s", (self.scope.run_id,))
+        self.assertEqual(submit().status_code, 403)
+
     def test_saved_readiness_scope_history_and_retry(self):
         from enterpriseops_api.run_readiness import save_report
 

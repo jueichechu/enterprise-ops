@@ -5,6 +5,7 @@ from hashlib import sha256
 from secrets import token_urlsafe
 from uuid import uuid4
 import os
+from pathlib import Path
 import subprocess
 
 import psycopg
@@ -38,25 +39,34 @@ def session_token(run, dsn, subject):
     return token
 
 
-def run_command(cli, graph_env, run, dsn, mode):
+def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None):
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
                          (issuer, subject, tenant_id, environment, run_id, principal_id)
                          VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (issuer, subject, run_id) DO NOTHING""", (ISSUER, subject, *run.scope.key, uuid4()))
+        if supervisor_python:
+            admin.execute("""INSERT INTO enterpriseops_workflow.incident_supervisors
+                SELECT tenant_id, environment, run_id, principal_id FROM enterpriseops_workflow.identity_run_memberships
+                 WHERE issuer=%s AND subject=%s AND run_id=%s ON CONFLICT DO NOTHING""",
+                          (ISSUER, subject, run.scope.run_id))
     token = session_token(run, dsn, subject)
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]
+    if supervisor_python:
+        program = Path(cli[1]).parents[1] / "supervisor" / "supervisor.py"
+        command = [str(supervisor_python), str(program), *command[2:], "--runtime-python", cli[0],
+                   "--operation-id", str(uuid4())]
     session_env = graph_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token}
 
     return command, session_env
 
 
 @contextmanager
-def watch_runs(python, runtime_script, origin, dsn, runs):
+def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None):
     cli, env = initialize(python, runtime_script, origin, dsn)
     with ExitStack() as stack:
         for run in runs:
-            command, session_env = run_command(cli, env, run, dsn, "watch")
+            command, session_env = run_command(cli, env, run, dsn, "watch", supervisor_python)
             process = stack.enter_context(subprocess.Popen(command, env=session_env))
             stack.callback(process.terminate)
         yield

@@ -37,3 +37,5 @@ GRANT INSERT ON enterpriseops_workflow.rollback_receipts TO demo_worker;
 GRANT UPDATE (release, revision, healthy) ON enterpriseops_workflow.simulator_deployments TO demo_worker;
 
 GRANT SELECT ON enterpriseops_workflow.readiness_reports TO demo_review;
+GRANT SELECT ON enterpriseops_workflow.incident_supervisors TO demo_review;
+GRANT SELECT, INSERT ON enterpriseops_workflow.incident_delegations TO demo_review;

@@ -103,6 +103,9 @@ class TestDatabase:
             connection.execute((MIGRATIONS / "0008_investigation_sessions.sql").read_text())
             connection.execute((MIGRATIONS / "0009_replacement_target.sql").read_text())
             connection.execute((MIGRATIONS / "0010_readiness_reports.sql").read_text())
+            connection.execute((MIGRATIONS / "0011_incident_delegations.sql").read_text())
+            connection.execute("GRANT SELECT ON enterpriseops_workflow.incident_supervisors TO eops_approval_api")
+            connection.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.incident_delegations TO eops_approval_api")
             connection.execute("GRANT SELECT ON enterpriseops_workflow.readiness_reports TO eops_approval_api")
             connection.execute("""
                 GRANT USAGE ON SCHEMA enterpriseops_workflow TO eops_simulator;

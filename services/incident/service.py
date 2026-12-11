@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from cloud_identity import runtime_auth
+from workflow_tracing import configure, lifespan, span, trace as otel_trace
 from incident_runtime import advance, validate_origin
 
 
@@ -32,6 +33,7 @@ STATES = {
 
 
 def from_environment():
+    configure("enterpriseops-incident")
     origin = os.environ["ENTERPRISEOPS_API_URL"]
     validate_origin(origin)
     runtime_auth(origin)
@@ -86,7 +88,8 @@ def from_environment():
                                          headers={"Authorization": "Bearer " + token})).raise_for_status().json()
             if str(child_id) != receipt["child_id"] or str(run_id) != receipt["run_id"]:
                 raise ValueError
-            with tracing_context(enabled=False):
+            with span("incident.observe" if method == "SendMessage" else "incident.recover", otel_trace.SpanKind.SERVER,
+                      parent=request.headers.get("traceparent", "")), tracing_context(enabled=False):
                 trace = await asyncio.to_thread(advance, origin, token, dsn, run_id, UUID(receipt["action_id"]),
                                                 UUID(receipt["operation_id"]), child_id=child_id,
                                                 inspect_only=method == "GetTask")
@@ -103,5 +106,5 @@ def from_environment():
         except (ParseError, KeyError, ValueError, TypeError):
             return reply("error", {"code": -32602, "message": "Invalid incident request or stale delegation."})
 
-    return Starlette(routes=[Route("/runs/{run_id:uuid}/a2a", rpc, methods=["POST"]),
+    return Starlette(lifespan=lifespan, routes=[Route("/runs/{run_id:uuid}/a2a", rpc, methods=["POST"]),
                              Route("/health", lambda request: JSONResponse({"status": "ok"}))])

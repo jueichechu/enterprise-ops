@@ -3,6 +3,6 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt
-COPY observe.py cloud_identity.py incident_runtime.py service.py ./
+COPY workflow_tracing.py observe.py cloud_identity.py incident_runtime.py service.py ./
 USER 10001:10001
 CMD ["/bin/sh", "-c", "exec python -m uvicorn service:from_environment --factory --no-access-log --host 0.0.0.0 --port \"${PORT:-8080}\""]

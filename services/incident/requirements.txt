@@ -60,3 +60,4 @@ websockets==17.4
 wrapt==2.5.2
 xxhash==4.1.0
 zstandard==0.25.0
+opentelemetry-exporter-otlp-proto-http==1.46.1

@@ -15,6 +15,8 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 import httpx
 
+from workflow_tracing import configure, span, trace, transport_headers
+
 
 def validate_origin(origin):
     url = urlsplit(origin)
@@ -39,11 +41,12 @@ async def remote_observation(origin, receipt, token):
                                  timeout=45) as client:
         async def rpc(method, params):
             rpc_id = str(uuid4())
-            response = await client.post(path, json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params})
-            envelope = response.raise_for_status().json()
-            if envelope.get("id") != rpc_id or envelope.get("jsonrpc") != "2.0" or "result" not in envelope:
-                raise ValueError("Invalid specialist response.")
-            return envelope["result"]
+            with span("specialist.send" if method == "SendMessage" else "specialist.recover", trace.SpanKind.CLIENT):
+                response = await client.post(path, headers=transport_headers(), json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params})
+                envelope = response.raise_for_status().json()
+                if envelope.get("id") != rpc_id or envelope.get("jsonrpc") != "2.0" or "result" not in envelope:
+                    raise ValueError("Invalid specialist response.")
+                return envelope["result"]
 
         try:
             response = await rpc("SendMessage", {"message": {
@@ -159,12 +162,16 @@ def main():
     for name in ("run-id", "action-id", "operation-id"):
         parser.add_argument("--" + name, required=True, type=UUID)
     args = parser.parse_args()
+    configure("enterpriseops-supervisor")
 
     async def execute():
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
         previous = None
         while True:
-            result = await run(args)
+            with span("supervisor.incident") as active:
+                result = await run(args)
+                active.set_attribute("workflow.run_id", str(args.run_id))
+                active.set_attribute("workflow.operation_id", str(args.operation_id))
             if result != previous:
                 print(json.dumps(result), flush=True)
             if args.mode == "advance" or result["status"] not in {"awaiting_review", "awaiting_worker"}:

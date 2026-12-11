@@ -18,6 +18,7 @@ from psycopg.conninfo import make_conninfo
 
 from enterpriseops_api.seed import seed
 from enterpriseops_demo.__main__ import API, free_port, provision, serve, temporary_database
+from enterpriseops_demo.workflow_traces import collector
 from enterpriseops_demo.incident_graph import initialize, run_command, specialist_service
 
 
@@ -33,7 +34,7 @@ def lose_first_reply(target, *, lost_results=None):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             method = json.loads(body)["method"] if body else self.path
             reply = requests.post(target + self.path, data=body, timeout=30, headers={
-                name: self.headers[name] for name in ("Authorization", "X-EnterpriseOps-Service", "A2A-Version", "Content-Type") if name in self.headers
+                name: self.headers[name] for name in ("Authorization", "X-EnterpriseOps-Service", "A2A-Version", "Content-Type", "traceparent") if name in self.headers
             })
             methods.append(method)
             if len(methods) == 1:
@@ -70,12 +71,21 @@ class TransportTest(unittest.TestCase):
             api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger)}
             with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
                         "--port", str(port), "--no-access-log"], API, api_env, origin + "/health", Event()):
-                with specialist_service(cli, env) as (url, key), lose_first_reply(url) as (proxy, methods):
-                    command, caller = run_command(cli, env, run, dsn, "advance", os.environ["EOPS_TEST_SUPERVISOR"], (proxy, key))
+                trace_endpoint, records = self.enterContext(collector()) if os.getenv("EOPS_TEST_TRACE") else (None, [])
+                traced_env = env | {"ENTERPRISEOPS_TRACE_ENDPOINT": trace_endpoint} if trace_endpoint else env
+                with specialist_service(cli, traced_env) as (url, key), lose_first_reply(url) as (proxy, methods):
+                    command, caller = run_command(cli, traced_env, run, dsn, "advance", os.environ["EOPS_TEST_SUPERVISOR"], (proxy, key))
                     self.assertNotIn("ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN", caller)
                     trace = json.loads(subprocess.check_output(command, env=caller, timeout=45))
                     self.assertEqual(methods, ["SendMessage", "GetTask"])
                     self.assertEqual(trace["status"], "awaiting_review")
+                if trace_endpoint:
+                    by_name = {s["name"]: s for s in records}
+                    self.assertEqual(len(by_name), 6)
+                    self.assertEqual({s["trace_id"] for s in records}, {by_name["supervisor.incident"]["trace_id"]})
+                    self.assertEqual(by_name["specialist.send"]["status"], 2)
+                    self.assertEqual(by_name["incident.recover"]["parent"], by_name["specialist.recover"]["span_id"])
+                    self.assertEqual(by_name["specialist.recover"]["parent"], by_name["supervisor.incident"]["span_id"])
                 owner = make_conninfo(dsn("demo_checkpoint_owner"), dbname="incident_checkpoints")
                 subprocess.run([*cli, "setup", "--database", "incident_checkpoints", "--runtime-role", "demo_graph"],
                                env=env | {"ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN": owner}, check=True, timeout=30)

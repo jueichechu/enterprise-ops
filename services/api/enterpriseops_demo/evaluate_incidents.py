@@ -20,7 +20,7 @@ from .incident_graph import initialize, observer_session, session_token, special
 from .retrieval import index_sources, sources
 
 
-def score_case(label, dsn, origin, supervisor, ledger, encoder):
+def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None):
     tenant = label["tenant"]
     scenario = next(s for s in SCENARIOS if s.tenant == tenant)
     with psycopg.connect(dsn("demo_admin")) as admin:
@@ -33,10 +33,14 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder):
     with psycopg.connect(dsn("demo_search_writer")) as writer:
         index_sources(writer, run, encoder)
     token = observer_session(run, dsn, supervised=True)
-    endpoint = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{uuid4()}"
+    operation_id = uuid4()
+    endpoint = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{operation_id}"
     headers = {"Authorization": "Bearer " + token}
 
     def advance():
+        if observed_calls is not None:
+            key = (str(run.scope.run_id), str(operation_id))
+            observed_calls[key] = observed_calls.get(key, 0) + 1
         response = requests.post(endpoint, headers=headers, timeout=55)
         response.raise_for_status()
         return response.json()
@@ -81,16 +85,18 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder):
                                and all(known.get(c["source_ref"]) == c["source_version"] for c in citations),
         "stable_replay": trace == replay,
     }
-    return {"tenant": tenant, "case": label["case"], "completed": all(checks.values()), "checks": checks,
+    correlation = {"run_id": str(run.scope.run_id), "operation_id": str(operation_id)} if observed_calls is not None else {}
+    return {**correlation, "tenant": tenant, "case": label["case"], "completed": all(checks.values()), "checks": checks,
             "status": trace["status"], "reason": trace["events"][-1]["reason"], "release": release, "revision": revision,
             "healthy": healthy, "receipts": receipts, "worker_outcome": delivery.get("outcome"), "history": history}
 
 
-def evaluate(runtime, supervisor_python, model_dir):
+def evaluate(runtime, supervisor_python, model_dir, trace_output=None):
     raw = (API / "examples/incidents/cases.json").read_bytes()
     labels = json.loads(raw)
     encoder = SentenceEncoder(model_dir) if model_dir else None
     results = []
+    observed_calls = {}
     with TemporaryDirectory(dir="/tmp") as tmp, temporary_database(Path(tmp)) as dsn, ExitStack() as stack:
         provision(dsn, encoder=encoder)
         ledger = Path(tmp) / "evidence.sqlite3"
@@ -104,14 +110,22 @@ def evaluate(runtime, supervisor_python, model_dir):
             api_env["ENTERPRISEOPS_EMBEDDING_DIR"] = str(model_dir)
         stack.enter_context(serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
                                   "--no-access-log", "--port", str(port)], API, api_env, origin + "/health", Event()))
+        endpoint = None
+        if trace_output:
+            from .workflow_traces import collector, save_traces
+            endpoint, records = stack.enter_context(collector())
+            env = {k: v for k, v in env.items() if not k.startswith("OTEL_")}
+            env["ENTERPRISEOPS_TRACE_ENDPOINT"] = endpoint
         specialist = stack.enter_context(specialist_service(cli, env))
-        supervisor = stack.enter_context(supervisor_service(supervisor_python, origin, specialist))
+        supervisor = stack.enter_context(supervisor_service(supervisor_python, origin, specialist, trace_endpoint=endpoint))
         for label in labels:
             try:
-                result = score_case(label, dsn, origin, supervisor, ledger, encoder)
+                result = score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls if trace_output else None)
             except (requests.RequestException, psycopg.Error, KeyError, ValueError) as error:
                 result = {"tenant": label["tenant"], "case": label["case"], "completed": False, "error": type(error).__name__}
             results.append(result)
+    if trace_output:
+        save_traces(trace_output, records, observed_calls)
     completed = sum(case["completed"] for case in results)
     return {"source": "synthetic", "execution": "local supervisor, specialist and deterministic rollback worker",
             "retrieval_model": MODEL_ID if encoder else "postgres-english-lexical-v1",
@@ -125,8 +139,11 @@ if __name__ == "__main__":
     parser.add_argument("--supervisor-python", required=True, type=Path)
     parser.add_argument("--embedding-dir", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--trace-output", type=Path, help="Verify local cross-service spans and save their timings")
     args = parser.parse_args()
+    if args.trace_output and args.trace_output.resolve() == args.output.resolve():
+        parser.error("--trace-output and --output require different files")
     report = evaluate(args.runtime_python.absolute(), args.supervisor_python.absolute(),
-                      args.embedding_dir.resolve() if args.embedding_dir else None)
+                      args.embedding_dir.resolve() if args.embedding_dir else None, args.trace_output)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(f"{report['completed']}/{report['case_count']} synthetic incident tasks completed.")

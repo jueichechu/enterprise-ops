@@ -10,11 +10,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from workflow_tracing import configure, lifespan, span, trace
 from readiness import review_assessment
 from supervisor import outbound_auth, run, validate_origin
 
 
 def from_environment():
+    configure("enterpriseops-supervisor")
     specialist = os.environ.get("ENTERPRISEOPS_SPECIALIST_URL")
     reviewer = os.environ.get("ENTERPRISEOPS_READINESS_PYTHON")
     if not specialist and not reviewer:
@@ -38,7 +40,12 @@ def from_environment():
             else:
                 args = Namespace(**request.path_params, specialist_url=specialist, runtime_python=None)
                 operation = run(args, token=bearer[1])
-            result = await asyncio.wait_for(operation, timeout=50)
+            name = "supervisor.readiness" if "assessment_id" in request.path_params else "supervisor.incident"
+            with span(name, trace.SpanKind.SERVER) as active:
+                result = await asyncio.wait_for(operation, timeout=50)
+                active.set_attribute("workflow.run_id", str(request.path_params["run_id"]))
+                operation_id = request.path_params.get("operation_id") or request.path_params["assessment_id"]
+                active.set_attribute("workflow.operation_id", str(operation_id))
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
             return JSONResponse({"detail": "Assigned operation unavailable."},
@@ -54,4 +61,4 @@ def from_environment():
     if reviewer:
         routes.append(Route("/runs/{run_id:uuid}/actions/{action_id:uuid}/readiness/{assessment_id:uuid}",
                             dispatch, methods=["POST"]))
-    return Starlette(routes=routes)
+    return Starlette(lifespan=lifespan, routes=routes)

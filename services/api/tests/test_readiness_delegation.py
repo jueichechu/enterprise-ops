@@ -12,6 +12,7 @@ import requests
 from enterpriseops_api.readiness_review import findings
 from enterpriseops_api.seed import seed
 from enterpriseops_demo.__main__ import API, assign_readiness, free_port, provision, serve, temporary_database
+from enterpriseops_demo.workflow_traces import collector
 from enterpriseops_demo.incident_graph import session_token, supervisor_service
 
 
@@ -46,14 +47,17 @@ class ReadinessDelegationTest(unittest.TestCase):
                 headers = {"Authorization": "Bearer " + assign_readiness(dsn, north, assessment)}
                 self.assertIsNone(requests.get(work, headers=headers, timeout=5).json()["report"])
                 supervisor_python = os.environ["EOPS_TEST_SUPERVISOR"]
-                with supervisor_service(supervisor_python, api, reviewer_python=os.environ["EOPS_TEST_READINESS"]) as sup:
+                trace_endpoint, records = self.enterContext(collector()) if os.getenv("EOPS_TEST_TRACE") else (None, [])
+                with supervisor_service(supervisor_python, api, reviewer_python=os.environ["EOPS_TEST_READINESS"],
+                                        trace_endpoint=trace_endpoint) as sup:
                     self.assertEqual(requests.post(sup + path, headers=other, timeout=10).status_code, 401)
                     denied = requests.post(sup + path.replace(str(assessment), str(pending[1][1])), headers=headers, timeout=10)
                     self.assertEqual(denied.status_code, 404)
                     completed = requests.post(sup + path, headers=headers, timeout=50)
                     self.assertEqual(completed.status_code, 200, completed.text)
                     self.assertEqual(completed.json()["review"], body["review"])
-                with supervisor_service(supervisor_python, api, reviewer_python="/missing/reviewer") as restarted:
+                with supervisor_service(supervisor_python, api, reviewer_python="/missing/reviewer",
+                                        trace_endpoint=trace_endpoint) as restarted:
                     replay = requests.post(restarted + path, headers=headers, timeout=10)
                     self.assertEqual(replay.json(), completed.json())
                     with psycopg.connect(dsn("demo_admin")) as admin:
@@ -63,3 +67,12 @@ class ReadinessDelegationTest(unittest.TestCase):
                     self.assertEqual(denied.status_code, 404)
                     self.assertEqual(denied.headers["Cache-Control"], "no-store")
                     self.assertNotIn("etag", denied.text)
+
+                if trace_endpoint:
+                    roots = [s for s in records if s["name"] == "supervisor.readiness"]
+                    self.assertEqual(len(roots), 5)
+                    self.assertEqual(sum(s["status"] == 2 and not s["attributes"] for s in roots), 3)
+                    child, = [s for s in records if s["name"] == "readiness.review"]
+                    parent, = [s for s in roots if s["span_id"] == child["parent"]]
+                    self.assertEqual(parent["trace_id"], child["trace_id"])
+                    self.assertEqual(parent["attributes"]["workflow.operation_id"], str(assessment))

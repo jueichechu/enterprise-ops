@@ -8,7 +8,7 @@ COPY readiness/requirements.txt /tmp/readiness-requirements.txt
 RUN python -m venv /opt/readiness && /opt/readiness/bin/pip install --no-cache-dir --only-binary=:all: -r /tmp/readiness-requirements.txt
 
 FROM dependencies AS supervisor
-COPY incident/cloud_identity.py supervisor/supervisor.py supervisor/service.py supervisor/readiness.py api/enterpriseops_api/readiness_review.py ./
+COPY incident/workflow_tracing.py incident/cloud_identity.py supervisor/supervisor.py supervisor/service.py supervisor/readiness.py api/enterpriseops_api/readiness_review.py ./
 USER 10001:10001
 CMD ["/bin/sh", "-c", "exec python -m uvicorn service:from_environment --factory --no-access-log --host 0.0.0.0 --port \"${PORT:-8080}\""]
 

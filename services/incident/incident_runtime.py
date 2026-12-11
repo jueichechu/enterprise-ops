@@ -10,6 +10,7 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from workflow_tracing import span, trace
 from cloud_identity import runtime_auth
 
 import httpx
@@ -44,15 +45,23 @@ def event(state: IncidentState, status: str, reason: str) -> IncidentState:
 
 
 def retrieve_history(client, path, change):
-    try:
-        response = client.get(path + "/search", params={"q": change[:300], "method": "auto"})
-    except httpx.RequestError:
-        return {"method": "unavailable", "citations": []}
-    if response.status_code in (404, 502, 503, 504):
-        return {"method": "unavailable", "citations": []}
-    hits = response.raise_for_status().json()
-    return {"method": response.headers["X-Retrieval-Method"],
-            "citations": [{"source_ref": hit["source_ref"], "source_version": hit["source_version"]} for hit in hits]}
+    with span("incident.retrieve_history", trace.SpanKind.CLIENT) as active:
+        try:
+            response = client.get(path + "/search", params={"q": change[:300], "method": "auto"})
+        except httpx.RequestError:
+            active.set_status(trace.StatusCode.ERROR)
+            return {"method": "unavailable", "citations": []}
+        if response.status_code in (404, 502, 503, 504):
+            active.set_status(trace.StatusCode.ERROR)
+            return {"method": "unavailable", "citations": []}
+        hits = response.raise_for_status().json()
+        method = response.headers["X-Retrieval-Method"]
+        if method not in {"vector", "lexical"}:
+            raise ValueError("Unexpected retrieval method.")
+        active.set_attribute("retrieval.method", method)
+        active.set_attribute("retrieval.result_count", len(hits))
+        return {"method": method,
+                "citations": [{"source_ref": hit["source_ref"], "source_version": hit["source_version"]} for hit in hits]}
 
 
 def incident_graph(client, path, fingerprint, saver):

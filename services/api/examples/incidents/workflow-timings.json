@@ -1,0 +1,33 @@
+{
+  "source": "local synthetic evaluation",
+  "case_count": 8,
+  "completed": 8,
+  "labels_sha256": "09374302415a4c2d4ea315dc466dcb43bedc95310545ad90d932f623a95623b5",
+  "retrieval_model": "Xenova/all-MiniLM-L6-v2@751bff37182d3f1213fa05d7196b954e230abad9:int8-mean-l2-v1",
+  "observations": 30,
+  "span_count": 98,
+  "timings": {
+    "incident.observe": {
+      "count": 30,
+      "median_ms": 50.174,
+      "max_ms": 94.765
+    },
+    "incident.retrieve_history": {
+      "count": 8,
+      "median_ms": 10.715,
+      "max_ms": 11.489
+    },
+    "specialist.send": {
+      "count": 30,
+      "median_ms": 65.058,
+      "max_ms": 117.183
+    },
+    "supervisor.incident": {
+      "count": 30,
+      "median_ms": 90.47,
+      "max_ms": 317.459
+    }
+  },
+  "model_tokens": null,
+  "inference_cost": null
+}

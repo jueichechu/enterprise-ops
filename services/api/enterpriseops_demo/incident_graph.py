@@ -57,12 +57,15 @@ def specialist_service(cli, graph_env):
 
 
 @contextmanager
-def supervisor_service(python, api_origin, specialist=None, reviewer_python=None):
+def supervisor_service(python, api_origin, specialist=None, reviewer_python=None, *, trace_endpoint=None):
     from .__main__ import free_port, serve
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
     env["ENTERPRISEOPS_API_URL"] = api_origin
+    if trace_endpoint:
+        env = {k: v for k, v in env.items() if not k.startswith("OTEL_")}
+        env["ENTERPRISEOPS_TRACE_ENDPOINT"] = trace_endpoint
     if specialist:
         env.update(ENTERPRISEOPS_SPECIALIST_URL=specialist[0], ENTERPRISEOPS_SPECIALIST_KEY=specialist[1])
     if reviewer_python:

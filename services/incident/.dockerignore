@@ -5,3 +5,4 @@
 !service.py
 !cloud_identity.py
 !observe.py
+!workflow_tracing.py

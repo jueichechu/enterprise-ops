@@ -1,0 +1,10 @@
+[
+  {"tenant": "northstar-commerce", "case": "approved", "status": "resolved", "reason": "simulator_recovery_verified", "revision": 2, "healthy": true, "required_source": "northstar-commerce/incidents/INC-1029", "worker_outcome": "verified"},
+  {"tenant": "contoso-retail", "case": "approved", "status": "resolved", "reason": "simulator_recovery_verified", "revision": 2, "healthy": true, "required_source": "contoso-retail/incidents/INC-2004", "worker_outcome": "verified"},
+  {"tenant": "northstar-commerce", "case": "rejected", "status": "stopped", "reason": "decision_rejected_or_revoked", "revision": 1, "healthy": false, "required_source": "northstar-commerce/incidents/INC-1029", "worker_outcome": null},
+  {"tenant": "contoso-retail", "case": "rejected", "status": "stopped", "reason": "decision_rejected_or_revoked", "revision": 1, "healthy": false, "required_source": "contoso-retail/incidents/INC-2004", "worker_outcome": null},
+  {"tenant": "northstar-commerce", "case": "unhealthy_target", "status": "escalated", "reason": "verification_failed", "revision": 2, "healthy": false, "required_source": "northstar-commerce/incidents/INC-1029", "worker_outcome": "verification_failed"},
+  {"tenant": "contoso-retail", "case": "unhealthy_target", "status": "escalated", "reason": "verification_failed", "revision": 2, "healthy": false, "required_source": "contoso-retail/incidents/INC-2004", "worker_outcome": "verification_failed"},
+  {"tenant": "contoso-retail", "case": "release_changed", "status": "escalated", "reason": "release_evidence_mismatch", "revision": 1, "healthy": false, "required_source": "contoso-retail/incidents/INC-2004", "worker_outcome": "blocked"},
+  {"tenant": "contoso-retail", "case": "runbook_changed", "status": "escalated", "reason": "blocked", "revision": 1, "healthy": false, "required_source": "contoso-retail/incidents/INC-2004", "worker_outcome": "blocked"}
+]

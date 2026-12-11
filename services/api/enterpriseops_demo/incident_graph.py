@@ -73,18 +73,22 @@ def supervisor_service(python, api_origin, specialist=None, reviewer_python=None
         yield origin
 
 
-def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None, *, supervisor_url=None):
+def observer_session(run, dsn, *, supervised):
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
                          (issuer, subject, tenant_id, environment, run_id, principal_id)
                          VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (issuer, subject, run_id) DO NOTHING""", (ISSUER, subject, *run.scope.key, uuid4()))
-        if supervisor_python or supervisor_url:
+        if supervised:
             admin.execute("""INSERT INTO enterpriseops_workflow.incident_supervisors
                 SELECT tenant_id, environment, run_id, principal_id FROM enterpriseops_workflow.identity_run_memberships
                  WHERE issuer=%s AND subject=%s AND run_id=%s ON CONFLICT DO NOTHING""",
                           (ISSUER, subject, run.scope.run_id))
-    token = session_token(run, dsn, subject)
+    return session_token(run, dsn, subject)
+
+
+def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None, *, supervisor_url=None):
+    token = observer_session(run, dsn, supervised=bool(supervisor_python or supervisor_url))
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]
     if supervisor_url:
         caller = {k: v for k, v in graph_env.items() if not k.startswith("ENTERPRISEOPS_")}

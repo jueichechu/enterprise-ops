@@ -22,10 +22,16 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 
+class HistoricalEvidence(TypedDict):
+    method: str
+    citations: list[dict[str, str]]
+
+
 class IncidentState(TypedDict):
     status: str
     events: list[dict[str, str]]
     release_reference: str
+    history: HistoricalEvidence
     runbook_reference: str
     task_id: str
 
@@ -35,6 +41,18 @@ def event(state: IncidentState, status: str, reason: str) -> IncidentState:
     if not events or (events[-1]["status"], events[-1]["reason"]) != (status, reason):
         events = [*events, {"status": status, "reason": reason, "at": datetime.now(timezone.utc).isoformat()}]
     return {**state, "status": status, "events": events}
+
+
+def retrieve_history(client, path, change):
+    try:
+        response = client.get(path + "/search", params={"q": change[:300], "method": "auto"})
+    except httpx.RequestError:
+        return {"method": "unavailable", "citations": []}
+    if response.status_code in (404, 502, 503, 504):
+        return {"method": "unavailable", "citations": []}
+    hits = response.raise_for_status().json()
+    return {"method": response.headers["X-Retrieval-Method"],
+            "citations": [{"source_ref": hit["source_ref"], "source_version": hit["source_version"]} for hit in hits]}
 
 
 def incident_graph(client, path, fingerprint, saver):
@@ -77,6 +95,8 @@ def incident_graph(client, path, fingerprint, saver):
         release = release_response.raise_for_status().json()
         if not release or release["proposal_fingerprint"] != fingerprint:
             return event(state, "escalated", "release_missing_or_changed")
+        if "history" not in state:
+            state = dict(state, history=retrieve_history(client, path, release["evidence"]["detail"]["change"]))
         book_response = client.get(path + "/runbook")
         if book_response.status_code in (404, 409, 503):
             return event(state, "escalated", "runbook_missing_or_changed")
@@ -86,7 +106,7 @@ def incident_graph(client, path, fingerprint, saver):
                 or book["evidence_reference"] not in current["proposal"]["evidence_refs"]):
             return event(state, "escalated", "runbook_missing_or_changed")
         if current["decision"]:
-            return {"status": "observe"}
+            return dict(state, status="observe")
         ready = event(state, "awaiting_review", "deployment_and_runbook_verified")
         ready["release_reference"] = release["evidence"]["sourceRecordId"]
         ready["runbook_reference"] = book["evidence_reference"]
@@ -154,6 +174,10 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_i
                 resume = Command(resume=True) if any(task.interrupts for task in previous.tasks) else None
                 graph.invoke(resume, config)
             result = graph.get_state(config).values or {"status": "submitted", "events": []}
+            history = result.get("history")
+            if history and history["citations"]:
+                visible = client.post(path + "/search/citations", json=history["citations"]).raise_for_status().json()
+                result = dict(result, history={**history, "citations": visible})
             current = client.get(path).raise_for_status().json()
             if current["fingerprint"] != view["fingerprint"]:
                 raise ValueError("Proposal changed; advance the current version.")

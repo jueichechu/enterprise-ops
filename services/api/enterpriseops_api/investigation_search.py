@@ -3,18 +3,22 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
 
 from .approval_api import Credential, _proposal_view, _session, approval_error
 from .embeddings import MODEL_ID, SentenceEncoder
 from .workflow_intake import RunScope
 
 
-class SearchHit(BaseModel):
+class Citation(BaseModel):
+    source_ref: str = Field(min_length=1, max_length=1024)
+    source_version: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class SearchHit(Citation):
     origin: Literal["synthetic"] = "synthetic"
-    source_ref: str
     source_kind: Literal["incident", "runbook"]
-    source_version: str
     title: str
     excerpt: str
 
@@ -64,9 +68,11 @@ def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
 
     @router.get("/v1/approval-runs/{run_id}/proposals/{action_id}/search", operation_id="searchInvestigationSources")
     def lookup(run_id: UUID, action_id: UUID, q: Annotated[str, Query(min_length=1, max_length=300)],
-               credentials: Credential, response: Response, method: Literal["lexical", "vector"] = "lexical") -> list[SearchHit]:
+               credentials: Credential, response: Response, method: Literal["lexical", "vector", "auto"] = "lexical") -> list[SearchHit]:
         with _session(dsn, run_id, credentials) as (cursor, session):
             _proposal_view(cursor, session, action_id)
+            if method == "auto":
+                method = "vector" if encoder is not None else "lexical"
             if method == "vector":
                 if encoder is None:
                     raise approval_error(503, "Vector search is not configured.")
@@ -74,6 +80,22 @@ def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
             else:
                 hits = search(cursor, session.scope, action_id, q)
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Retrieval-Method"] = method
         return hits
+
+    @router.post("/v1/approval-runs/{run_id}/proposals/{action_id}/search/citations")
+    def resolve(run_id: UUID, action_id: UUID, citations: Annotated[list[Citation], Field(max_length=5)],
+                credentials: Credential, response: Response) -> list[Citation]:
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            _proposal_view(cursor, session, action_id)
+            rows = cursor.execute("""SELECT s.source_ref, s.source_version
+                FROM enterpriseops_workflow.investigation_sources s
+                JOIN jsonb_to_recordset(%s) AS requested(source_ref text, source_version text)
+                  USING (source_ref, source_version)
+                WHERE (s.tenant_id,s.environment,s.run_id,s.action_id)=(%s,%s,%s,%s)""",
+                (Jsonb([c.model_dump() for c in citations]), *session.scope.key, action_id)).fetchall()
+        visible = set(rows)
+        response.headers["Cache-Control"] = "no-store"
+        return [c for c in citations if (c.source_ref, c.source_version) in visible]
 
     return router

@@ -12,6 +12,7 @@ from threading import Event, Thread
 import unittest
 from uuid import uuid4
 
+import psycopg
 import requests
 from psycopg.conninfo import make_conninfo
 
@@ -126,3 +127,15 @@ class TransportTest(unittest.TestCase):
                             self.assertEqual(denied.stdout, b"")
                             self.assertIn(b"401", denied.stderr)
                             self.assertEqual(attempts, [operation] * 4)
+                        citations = trace["history"]["citations"]
+                        self.assertGreaterEqual(len(citations), 2)
+                        with psycopg.connect(dsn("demo_admin")) as admin:
+                            admin.execute("""UPDATE enterpriseops_workflow.investigation_sources SET source_version=%s
+                                WHERE run_id=%s AND source_ref=%s""", ("0"*64, run.scope.run_id, citations[0]["source_ref"]))
+                            admin.execute("""DELETE FROM enterpriseops_workflow.investigation_sources
+                                WHERE run_id=%s AND source_ref=%s""", (run.scope.run_id, citations[1]["source_ref"]))
+                        replay = requests.post(endpoint, headers=headers, json=get, timeout=15)
+                        replay.raise_for_status()
+                        artifact = replay.json()["result"]["artifacts"][0]["parts"][0]["data"]
+                        self.assertEqual(artifact["history"]["citations"], citations[2:])
+                        self.assertEqual(artifact["trace_id"], trace["trace_id"])

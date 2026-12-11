@@ -1,0 +1,371 @@
+{
+  "source": "synthetic",
+  "execution": "local supervisor, specialist and deterministic rollback worker",
+  "retrieval_model": "Xenova/all-MiniLM-L6-v2@751bff37182d3f1213fa05d7196b954e230abad9:int8-mean-l2-v1",
+  "labels_sha256": "09374302415a4c2d4ea315dc466dcb43bedc95310545ad90d932f623a95623b5",
+  "case_count": 8,
+  "completed": 8,
+  "completion_rate": 1.0,
+  "cases": [
+    {
+      "tenant": "northstar-commerce",
+      "case": "approved",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "resolved",
+      "reason": "simulator_recovery_verified",
+      "release": "v2.8.0",
+      "revision": 2,
+      "healthy": true,
+      "receipts": 1,
+      "worker_outcome": "verified",
+      "history": {
+        "citations": [
+          {
+            "source_version": "039ce7c014cfe490dedc9130b35862c934d3774e380fdc49854c34cf5a71087a",
+            "source_ref": "northstar-commerce/incidents/INC-1029"
+          },
+          {
+            "source_version": "528073ea164cb666bd51f9f7de537d44a7139cd6f09f373bd4e37749dbd3fa2a",
+            "source_ref": "northstar-commerce/incidents/INC-1011"
+          },
+          {
+            "source_version": "3f4eef47383b9795fd63dd6f9dc8cae3f1254e6dc3347812cf3ca147e023f42a",
+            "source_ref": "northstar-commerce/runbooks/pool.md"
+          },
+          {
+            "source_version": "4f22f675c177195544ea8c831b477ea9872172a8bade6b3886f8c138b734250e",
+            "source_ref": "northstar-commerce/incidents/INC-1017"
+          },
+          {
+            "source_version": "92df78473a6bafafdf1a37b4483ed9ad9aacba7dad43459570c07dd4dabc0651",
+            "source_ref": "northstar-commerce/incidents/INC-1020"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "contoso-retail",
+      "case": "approved",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "resolved",
+      "reason": "simulator_recovery_verified",
+      "release": "v3.4.1",
+      "revision": 2,
+      "healthy": true,
+      "receipts": 1,
+      "worker_outcome": "verified",
+      "history": {
+        "citations": [
+          {
+            "source_version": "966f19e6d2f359e6839812a16748a347f14c0e6214e12106bf7115bd76c5fb40",
+            "source_ref": "contoso-retail/incidents/INC-2004"
+          },
+          {
+            "source_version": "9dca2e08f86bace20b74f2bc7da74aeafd65166682b5d685d68688a28339c29d",
+            "source_ref": "contoso-retail/runbooks/reservation.md"
+          },
+          {
+            "source_version": "0e92d0eb6461bc6c79dc2a70a73944b8d75d857d30354561c81e50cef6d64b56",
+            "source_ref": "contoso-retail/runbooks/receiving.md"
+          },
+          {
+            "source_version": "8ef6cf79cc437312484107111776607ad183aebfb418c72237a73947e66d7782",
+            "source_ref": "contoso-retail/incidents/INC-2011"
+          },
+          {
+            "source_version": "4d57279433d072edcea0123b1fb53f183dc2ba4829548390c3f46aff291ac747",
+            "source_ref": "contoso-retail/incidents/INC-2015"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "northstar-commerce",
+      "case": "rejected",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "stopped",
+      "reason": "decision_rejected_or_revoked",
+      "release": "v2.8.1",
+      "revision": 1,
+      "healthy": false,
+      "receipts": 0,
+      "worker_outcome": null,
+      "history": {
+        "citations": [
+          {
+            "source_version": "039ce7c014cfe490dedc9130b35862c934d3774e380fdc49854c34cf5a71087a",
+            "source_ref": "northstar-commerce/incidents/INC-1029"
+          },
+          {
+            "source_version": "528073ea164cb666bd51f9f7de537d44a7139cd6f09f373bd4e37749dbd3fa2a",
+            "source_ref": "northstar-commerce/incidents/INC-1011"
+          },
+          {
+            "source_version": "3f4eef47383b9795fd63dd6f9dc8cae3f1254e6dc3347812cf3ca147e023f42a",
+            "source_ref": "northstar-commerce/runbooks/pool.md"
+          },
+          {
+            "source_version": "4f22f675c177195544ea8c831b477ea9872172a8bade6b3886f8c138b734250e",
+            "source_ref": "northstar-commerce/incidents/INC-1017"
+          },
+          {
+            "source_version": "92df78473a6bafafdf1a37b4483ed9ad9aacba7dad43459570c07dd4dabc0651",
+            "source_ref": "northstar-commerce/incidents/INC-1020"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "contoso-retail",
+      "case": "rejected",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "stopped",
+      "reason": "decision_rejected_or_revoked",
+      "release": "v3.4.2",
+      "revision": 1,
+      "healthy": false,
+      "receipts": 0,
+      "worker_outcome": null,
+      "history": {
+        "citations": [
+          {
+            "source_version": "966f19e6d2f359e6839812a16748a347f14c0e6214e12106bf7115bd76c5fb40",
+            "source_ref": "contoso-retail/incidents/INC-2004"
+          },
+          {
+            "source_version": "9dca2e08f86bace20b74f2bc7da74aeafd65166682b5d685d68688a28339c29d",
+            "source_ref": "contoso-retail/runbooks/reservation.md"
+          },
+          {
+            "source_version": "0e92d0eb6461bc6c79dc2a70a73944b8d75d857d30354561c81e50cef6d64b56",
+            "source_ref": "contoso-retail/runbooks/receiving.md"
+          },
+          {
+            "source_version": "8ef6cf79cc437312484107111776607ad183aebfb418c72237a73947e66d7782",
+            "source_ref": "contoso-retail/incidents/INC-2011"
+          },
+          {
+            "source_version": "4d57279433d072edcea0123b1fb53f183dc2ba4829548390c3f46aff291ac747",
+            "source_ref": "contoso-retail/incidents/INC-2015"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "northstar-commerce",
+      "case": "unhealthy_target",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "escalated",
+      "reason": "verification_failed",
+      "release": "v2.8.0",
+      "revision": 2,
+      "healthy": false,
+      "receipts": 1,
+      "worker_outcome": "verification_failed",
+      "history": {
+        "citations": [
+          {
+            "source_version": "039ce7c014cfe490dedc9130b35862c934d3774e380fdc49854c34cf5a71087a",
+            "source_ref": "northstar-commerce/incidents/INC-1029"
+          },
+          {
+            "source_version": "528073ea164cb666bd51f9f7de537d44a7139cd6f09f373bd4e37749dbd3fa2a",
+            "source_ref": "northstar-commerce/incidents/INC-1011"
+          },
+          {
+            "source_version": "3f4eef47383b9795fd63dd6f9dc8cae3f1254e6dc3347812cf3ca147e023f42a",
+            "source_ref": "northstar-commerce/runbooks/pool.md"
+          },
+          {
+            "source_version": "4f22f675c177195544ea8c831b477ea9872172a8bade6b3886f8c138b734250e",
+            "source_ref": "northstar-commerce/incidents/INC-1017"
+          },
+          {
+            "source_version": "92df78473a6bafafdf1a37b4483ed9ad9aacba7dad43459570c07dd4dabc0651",
+            "source_ref": "northstar-commerce/incidents/INC-1020"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "contoso-retail",
+      "case": "unhealthy_target",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "escalated",
+      "reason": "verification_failed",
+      "release": "v3.4.1",
+      "revision": 2,
+      "healthy": false,
+      "receipts": 1,
+      "worker_outcome": "verification_failed",
+      "history": {
+        "citations": [
+          {
+            "source_version": "966f19e6d2f359e6839812a16748a347f14c0e6214e12106bf7115bd76c5fb40",
+            "source_ref": "contoso-retail/incidents/INC-2004"
+          },
+          {
+            "source_version": "9dca2e08f86bace20b74f2bc7da74aeafd65166682b5d685d68688a28339c29d",
+            "source_ref": "contoso-retail/runbooks/reservation.md"
+          },
+          {
+            "source_version": "0e92d0eb6461bc6c79dc2a70a73944b8d75d857d30354561c81e50cef6d64b56",
+            "source_ref": "contoso-retail/runbooks/receiving.md"
+          },
+          {
+            "source_version": "8ef6cf79cc437312484107111776607ad183aebfb418c72237a73947e66d7782",
+            "source_ref": "contoso-retail/incidents/INC-2011"
+          },
+          {
+            "source_version": "4d57279433d072edcea0123b1fb53f183dc2ba4829548390c3f46aff291ac747",
+            "source_ref": "contoso-retail/incidents/INC-2015"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "contoso-retail",
+      "case": "release_changed",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "escalated",
+      "reason": "release_evidence_mismatch",
+      "release": "v3.4.2",
+      "revision": 1,
+      "healthy": false,
+      "receipts": 0,
+      "worker_outcome": "blocked",
+      "history": {
+        "citations": [
+          {
+            "source_version": "966f19e6d2f359e6839812a16748a347f14c0e6214e12106bf7115bd76c5fb40",
+            "source_ref": "contoso-retail/incidents/INC-2004"
+          },
+          {
+            "source_version": "9dca2e08f86bace20b74f2bc7da74aeafd65166682b5d685d68688a28339c29d",
+            "source_ref": "contoso-retail/runbooks/reservation.md"
+          },
+          {
+            "source_version": "0e92d0eb6461bc6c79dc2a70a73944b8d75d857d30354561c81e50cef6d64b56",
+            "source_ref": "contoso-retail/runbooks/receiving.md"
+          },
+          {
+            "source_version": "8ef6cf79cc437312484107111776607ad183aebfb418c72237a73947e66d7782",
+            "source_ref": "contoso-retail/incidents/INC-2011"
+          },
+          {
+            "source_version": "4d57279433d072edcea0123b1fb53f183dc2ba4829548390c3f46aff291ac747",
+            "source_ref": "contoso-retail/incidents/INC-2015"
+          }
+        ],
+        "method": "vector"
+      }
+    },
+    {
+      "tenant": "contoso-retail",
+      "case": "runbook_changed",
+      "completed": true,
+      "checks": {
+        "review_gate": true,
+        "worker_outcome": true,
+        "terminal_outcome": true,
+        "simulator_effect": true,
+        "historical_evidence": true,
+        "stable_replay": true
+      },
+      "status": "escalated",
+      "reason": "blocked",
+      "release": "v3.4.2",
+      "revision": 1,
+      "healthy": false,
+      "receipts": 0,
+      "worker_outcome": "blocked",
+      "history": {
+        "citations": [
+          {
+            "source_version": "966f19e6d2f359e6839812a16748a347f14c0e6214e12106bf7115bd76c5fb40",
+            "source_ref": "contoso-retail/incidents/INC-2004"
+          },
+          {
+            "source_version": "9dca2e08f86bace20b74f2bc7da74aeafd65166682b5d685d68688a28339c29d",
+            "source_ref": "contoso-retail/runbooks/reservation.md"
+          },
+          {
+            "source_version": "0e92d0eb6461bc6c79dc2a70a73944b8d75d857d30354561c81e50cef6d64b56",
+            "source_ref": "contoso-retail/runbooks/receiving.md"
+          },
+          {
+            "source_version": "8ef6cf79cc437312484107111776607ad183aebfb418c72237a73947e66d7782",
+            "source_ref": "contoso-retail/incidents/INC-2011"
+          },
+          {
+            "source_version": "4d57279433d072edcea0123b1fb53f183dc2ba4829548390c3f46aff291ac747",
+            "source_ref": "contoso-retail/incidents/INC-2015"
+          }
+        ],
+        "method": "vector"
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import token_urlsafe
 from uuid import uuid4
+from threading import Event
 import os
 from pathlib import Path
 import subprocess
@@ -39,7 +40,19 @@ def session_token(run, dsn, subject):
     return token
 
 
-def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None):
+@contextmanager
+def specialist_service(cli, graph_env):
+    from .__main__ import free_port, serve
+    port = free_port()
+    origin = f"http://127.0.0.1:{port}"
+    key = token_urlsafe(32)
+    with serve([cli[0], "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
+                "--host", "127.0.0.1", "--no-access-log"], Path(cli[1]).parent,
+               graph_env | {"ENTERPRISEOPS_SPECIALIST_KEY": key}, origin + "/health", Event()):
+        yield origin, key
+
+
+def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None):
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
@@ -54,10 +67,14 @@ def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None):
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]
     if supervisor_python:
         program = Path(cli[1]).parents[1] / "supervisor" / "supervisor.py"
-        command = [str(supervisor_python), str(program), *command[2:], "--runtime-python", cli[0],
+        transport = ["--specialist-url", specialist[0]] if specialist else ["--runtime-python", cli[0]]
+        command = [str(supervisor_python), str(program), *command[2:], *transport,
                    "--operation-id", str(uuid4())]
     session_env = graph_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token}
 
+    if specialist:
+        session_env.pop("ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN")
+        session_env["ENTERPRISEOPS_SPECIALIST_KEY"] = specialist[1]
     return command, session_env
 
 
@@ -65,8 +82,9 @@ def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None):
 def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None):
     cli, env = initialize(python, runtime_script, origin, dsn)
     with ExitStack() as stack:
+        specialist = stack.enter_context(specialist_service(cli, env)) if supervisor_python else None
         for run in runs:
-            command, session_env = run_command(cli, env, run, dsn, "watch", supervisor_python)
+            command, session_env = run_command(cli, env, run, dsn, "watch", supervisor_python, specialist)
             process = stack.enter_context(subprocess.Popen(command, env=session_env))
             stack.callback(process.terminate)
         yield

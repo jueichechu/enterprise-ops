@@ -7,7 +7,7 @@ from pathlib import Path
 import signal
 import sys
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from google.adk.agents import BaseAgent
 from google.adk.events import Event
@@ -16,12 +16,56 @@ from google.genai import types
 import httpx
 
 
-async def delegate(runtime_python, run_id, action_id, operation_id):
-    origin = os.environ["ENTERPRISEOPS_API_URL"]
+def validate_origin(origin):
     url = urlsplit(origin)
     if (not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
             or not (url.scheme == "https" or url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1", "::1"))):
         raise ValueError("Invalid API origin.")
+
+
+async def remote_observation(origin, receipt, token):
+    validate_origin(origin)
+    path = f"/runs/{receipt['run_id']}/a2a"
+    headers = {"Authorization": f"Bearer {token}", "X-EnterpriseOps-Service": os.environ["ENTERPRISEOPS_SPECIALIST_KEY"],
+               "A2A-Version": "1.0"}
+    async with httpx.AsyncClient(base_url=origin, headers=headers, trust_env=False, follow_redirects=False,
+                                 timeout=45) as client:
+        async def rpc(method, params):
+            rpc_id = str(uuid4())
+            response = await client.post(path, json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params})
+            envelope = response.raise_for_status().json()
+            if envelope.get("id") != rpc_id or envelope.get("jsonrpc") != "2.0" or "result" not in envelope:
+                raise ValueError("Invalid specialist response.")
+            return envelope["result"]
+
+        try:
+            response = await rpc("SendMessage", {"message": {
+                "role": "ROLE_USER", "messageId": str(uuid4()), "contextId": receipt["run_id"],
+                "metadata": {"childId": receipt["child_id"]}, "parts": [{"text": "advance"}],
+            }})
+            task = response["task"]
+        except (httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError):
+            task = await rpc("GetTask", {"id": receipt["child_id"]})
+        if (task["id"], task["contextId"]) != (receipt["child_id"], receipt["run_id"]):
+            raise ValueError("Specialist task scope mismatch.")
+        artifact, = task["artifacts"]
+        part, = artifact["parts"]
+        if artifact["artifactId"] != task["id"] or artifact["name"] != "incident_trace":
+            raise ValueError("Unexpected specialist artifact.")
+        states = {"submitted": "TASK_STATE_SUBMITTED", "awaiting_review": "TASK_STATE_INPUT_REQUIRED",
+                  "awaiting_worker": "TASK_STATE_WORKING", "resolved": "TASK_STATE_COMPLETED",
+                  "escalated": "TASK_STATE_FAILED", "stopped": "TASK_STATE_REJECTED"}
+        trace_status = part["data"]["status"]
+        if trace_status not in states or task["status"]["state"] != states[trace_status]:
+            raise ValueError("Specialist task and trace disagree.")
+        if trace_status == "submitted":
+            raise ValueError("Child result pending. Retry with the same operation ID.")
+        return part["data"]
+
+
+async def delegate(runtime_python, run_id, action_id, operation_id, specialist_url=None):
+    origin = os.environ["ENTERPRISEOPS_API_URL"]
+    validate_origin(origin)
     token = os.environ["ENTERPRISEOPS_REVIEW_TOKEN"]
     path = f"/v1/approval-runs/{run_id}/proposals/{action_id}/incident-delegations"
     payload = {"operation_id": str(operation_id)}
@@ -30,22 +74,25 @@ async def delegate(runtime_python, run_id, action_id, operation_id):
         receipt = (await api.post(path, json=payload)).raise_for_status().json()
         if (receipt["run_id"], receipt["action_id"], receipt["operation_id"]) != (str(run_id), str(action_id), str(operation_id)):
             raise ValueError("Delegation receipt scope mismatch.")
-        child_env = {key: os.environ[key] for key in ("PATH", "HOME", "ENTERPRISEOPS_API_URL",
-                     "ENTERPRISEOPS_REVIEW_TOKEN", "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN")}
-        program = Path(__file__).resolve().parents[1] / "incident" / "incident_runtime.py"
-        child = await asyncio.create_subprocess_exec(
-            runtime_python, str(program), "advance", "--run-id", str(run_id), "--action-id", str(action_id),
-            "--operation-id", str(operation_id), env=child_env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            output, _ = await asyncio.wait_for(child.communicate(), timeout=45)
-        finally:
-            if child.returncode is None:
-                child.kill()
-                await child.wait()
-        if child.returncode:
-            raise ValueError("Child operation incomplete. Retry the same operation ID.")
-        result = json.loads(output)
+        if specialist_url:
+            result = await remote_observation(specialist_url, receipt, token)
+        else:
+            child_env = {key: os.environ[key] for key in ("PATH", "HOME", "ENTERPRISEOPS_API_URL",
+                         "ENTERPRISEOPS_REVIEW_TOKEN", "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN")}
+            program = Path(__file__).resolve().parents[1] / "incident" / "incident_runtime.py"
+            child = await asyncio.create_subprocess_exec(
+                runtime_python, str(program), "advance", "--run-id", str(run_id), "--action-id", str(action_id),
+                "--operation-id", str(operation_id), env=child_env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                output, _ = await asyncio.wait_for(child.communicate(), timeout=45)
+            finally:
+                if child.returncode is None:
+                    child.kill()
+                    await child.wait()
+            if child.returncode:
+                raise ValueError("Child operation incomplete. Retry the same operation ID.")
+            result = json.loads(output)
         if result["trace_id"] != receipt["child_id"] or any(
             result[key] != receipt[key] for key in ("operation_id", "run_id", "action_id", "fingerprint")
         ):
@@ -70,7 +117,7 @@ async def delegate(runtime_python, run_id, action_id, operation_id):
 async def run(args):
     class IncidentSupervisor(BaseAgent):
         async def _run_async_impl(self, ctx):
-            result = await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id)
+            result = await delegate(args.runtime_python, args.run_id, args.action_id, args.operation_id, args.specialist_url)
             yield Event(invocation_id=ctx.invocation_id, author=self.name,
                         content=types.Content(role="model", parts=[types.Part(text=json.dumps(result))]))
 
@@ -89,7 +136,9 @@ async def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("advance", "watch"))
-    parser.add_argument("--runtime-python", required=True, type=Path)
+    transport = parser.add_mutually_exclusive_group(required=True)
+    transport.add_argument("--runtime-python", type=Path)
+    transport.add_argument("--specialist-url")
     for name in ("run-id", "action-id", "operation-id"):
         parser.add_argument("--" + name, required=True, type=UUID)
     args = parser.parse_args()

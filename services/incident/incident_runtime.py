@@ -111,12 +111,16 @@ def incident_graph(client, path, fingerprint, saver):
     return graph.compile(checkpointer=saver)
 
 
-def advance(origin, token, dsn, run_id, action_id, operation_id=None):
+def validate_origin(origin):
     url = urlsplit(origin)
     if (url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
             or not url.hostname or not (url.scheme == "https" or
             (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"}))):
         raise ValueError("Configure an HTTPS API origin or loopback development origin.")
+
+
+def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_id=None, inspect_only=False):
+    validate_origin(origin)
     path = f"/v1/approval-runs/{run_id}/proposals/{action_id}"
     with httpx.Client(base_url=origin, headers={"Authorization": f"Bearer {token}"},
                       follow_redirects=False, trust_env=False, timeout=8) as client:
@@ -124,8 +128,13 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None):
         view = client.get(path).raise_for_status().json()
         scope = [origin.rstrip("/"), view["tenant_id"], view["environment"], str(run_id), str(action_id), view["fingerprint"]]
         thread = sha256(json.dumps(scope).encode()).hexdigest()
+        def delegation():
+            if child_id:
+                return client.get(f"/v1/approval-runs/{run_id}/incident-delegations/{child_id}").raise_for_status().json()
+            return client.post(path + "/incident-delegations", json={"operation_id": str(operation_id)}).raise_for_status().json()
+
         if operation_id:
-            receipt = client.post(path + "/incident-delegations", json={"operation_id": str(operation_id)}).raise_for_status().json()
+            receipt = delegation()
             if (receipt["fingerprint"], receipt["run_id"], receipt["action_id"], receipt["operation_id"]) != (
                     view["fingerprint"], str(run_id), str(action_id), str(operation_id)):
                 raise ValueError("Delegation scope changed.")
@@ -136,17 +145,17 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None):
             conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (thread,))
             graph = incident_graph(client, path, view["fingerprint"], PostgresSaver(conn))
             previous = graph.get_state(config)
-            if not previous.values:
+            if not inspect_only and not previous.values:
                 graph.invoke({"status": "started", "events": []}, config)
-            elif previous.next:
+            elif not inspect_only and previous.next:
                 resume = Command(resume=True) if any(task.interrupts for task in previous.tasks) else None
                 graph.invoke(resume, config)
-            result = graph.get_state(config).values
+            result = graph.get_state(config).values or {"status": "submitted", "events": []}
             current = client.get(path).raise_for_status().json()
             if current["fingerprint"] != view["fingerprint"]:
                 raise ValueError("Proposal changed; advance the current version.")
             if operation_id:
-                final = client.post(path + "/incident-delegations", json={"operation_id": str(operation_id)}).raise_for_status().json()
+                final = delegation()
                 if final != receipt:
                     raise ValueError("Delegation changed before result delivery.")
             return {**({"operation_id": str(operation_id)} if operation_id else {}), "trace_id": thread, "run_id": str(run_id), "action_id": str(action_id),

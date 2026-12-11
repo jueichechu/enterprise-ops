@@ -1,5 +1,6 @@
 """Exercise the incident runtime against disposable review, worker and checkpoint state."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import requests
 
 from enterpriseops_api.seed import seed
 from .__main__ import API, free_port, provision, run_pending_rollbacks, serve, temporary_database
-from .incident_graph import initialize, run_command, session_token
+from .incident_graph import initialize, run_command, session_token, specialist_service
 
 
 def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None:
@@ -29,10 +30,11 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
     api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger),
                      "ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK": "1"}
     with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
-                "--host", "127.0.0.1", "--port", str(port)], API, api_env, origin + "/health", Event()):
+                "--host", "127.0.0.1", "--port", str(port)], API, api_env, origin + "/health", Event()), ExitStack() as stack:
+        specialist = stack.enter_context(specialist_service(cli, graph_env)) if supervisor_python else None
         previous_token = None
         for run in runs:
-            command, session_env = run_command(cli, graph_env, run, dsn, "advance", supervisor_python)
+            command, session_env = run_command(cli, graph_env, run, dsn, "advance", supervisor_python, specialist)
             token = session_env["ENTERPRISEOPS_REVIEW_TOKEN"]
 
             def advance():
@@ -71,12 +73,12 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
                 assert trace["status"] == "escalated" and trace["events"][-1]["reason"] == "runbook_missing_or_changed"
             assert advance() == trace
             if previous_token:
-                foreign = subprocess.run(command, env=graph_env | {"ENTERPRISEOPS_REVIEW_TOKEN": previous_token},
+                foreign = subprocess.run(command, env=session_env | {"ENTERPRISEOPS_REVIEW_TOKEN": previous_token},
                                          capture_output=True, timeout=30)
                 assert foreign.returncode != 0 and b"401" in foreign.stderr and not foreign.stdout
             previous_token = token
             print(json.dumps(trace), flush=True)
-            denied = subprocess.run(command, env=graph_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token_urlsafe(32)},
+            denied = subprocess.run(command, env=session_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token_urlsafe(32)},
                                     capture_output=True, timeout=30)
             assert denied.returncode != 0 and not denied.stdout and b"401" in denied.stderr
 

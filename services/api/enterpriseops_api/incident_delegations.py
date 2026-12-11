@@ -51,4 +51,24 @@ def create_delegation_router(dsn: str) -> APIRouter:
         return IncidentDelegation(child_id=row[0], operation_id=body.operation_id, run_id=run_id,
                                   action_id=action_id, fingerprint=proposal.fingerprint)
 
+    @router.get("/v1/approval-runs/{run_id}/incident-delegations/{child_id}")
+    def recover(run_id: UUID, child_id: UUID, credentials: Credential, response: Response) -> IncidentDelegation:
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            row = cursor.execute(
+                """SELECT d.operation_id, d.action_id, d.fingerprint
+                     FROM enterpriseops_workflow.incident_delegations d
+                     JOIN enterpriseops_workflow.incident_supervisors s
+                       USING (tenant_id, environment, run_id, principal_id)
+                    WHERE (d.tenant_id,d.environment,d.run_id,d.principal_id,d.child_id) = (%s,%s,%s,%s,%s)""",
+                (*session.scope.key, session.principal_id, child_id),
+            ).fetchone()
+            if not row:
+                raise approval_error(404, "No current delegation for this identity.")
+            operation_id, action_id, fingerprint = row
+            if _proposal_view(cursor, session, action_id).fingerprint != fingerprint:
+                raise approval_error(409, "The delegated proposal has changed.")
+        response.headers["Cache-Control"] = "no-store"
+        return IncidentDelegation(child_id=child_id, operation_id=operation_id, run_id=run_id,
+                                  action_id=action_id, fingerprint=fingerprint)
+
     return router

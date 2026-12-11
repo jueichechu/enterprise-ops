@@ -1,0 +1,89 @@
+"""Opt-in integration check for the separately installed supervisor and specialist."""
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import unittest
+from uuid import uuid4
+
+import requests
+
+from enterpriseops_api.seed import seed
+from enterpriseops_demo.__main__ import API, free_port, provision, serve, temporary_database
+from enterpriseops_demo.incident_graph import initialize, run_command, specialist_service
+
+
+@contextmanager
+def lose_first_reply(target):
+    methods = []
+
+    class DropReply(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            method = json.loads(body)["method"]
+            reply = requests.post(target + self.path, data=body, timeout=30, headers={
+                name: self.headers[name] for name in ("Authorization", "X-EnterpriseOps-Service", "A2A-Version", "Content-Type")
+            })
+            methods.append(method)
+            if len(methods) == 1:
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.close_connection = True
+                return
+            self.send_response(reply.status_code)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(reply.content)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), DropReply) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", methods
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@unittest.skipUnless(os.getenv("EOPS_TEST_RUNTIME") and os.getenv("EOPS_TEST_SUPERVISOR"), "requires isolated runtime environments")
+class TransportTest(unittest.TestCase):
+    def test_lost_reply_restart_and_scope(self):
+        with TemporaryDirectory(dir="/tmp") as temp, temporary_database(Path(temp)) as dsn:
+            run, foreign = provision(dsn)
+            ledger = Path(temp) / "ledger.sqlite3"
+            seed(ledger)
+            port = free_port()
+            origin = f"http://127.0.0.1:{port}"
+            cli, env = initialize(os.environ["EOPS_TEST_RUNTIME"], API.parent / "incident" / "incident_runtime.py", origin, dsn)
+            api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger)}
+            with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
+                        "--port", str(port), "--no-access-log"], API, api_env, origin + "/health", Event()):
+                with specialist_service(cli, env) as (url, key), lose_first_reply(url) as (proxy, methods):
+                    command, caller = run_command(cli, env, run, dsn, "advance", os.environ["EOPS_TEST_SUPERVISOR"], (proxy, key))
+                    self.assertNotIn("ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN", caller)
+                    trace = json.loads(subprocess.check_output(command, env=caller, timeout=45))
+                    self.assertEqual(methods, ["SendMessage", "GetTask"])
+                    self.assertEqual(trace["status"], "awaiting_review")
+                with specialist_service(cli, env) as (url, key):
+                    endpoint = f"{url}/runs/{run.scope.run_id}/a2a"
+                    get = {"jsonrpc": "2.0", "id": str(uuid4()), "method": "GetTask", "params": {"id": trace["trace_id"]}}
+                    headers = {"Authorization": "Bearer " + caller["ENTERPRISEOPS_REVIEW_TOKEN"], "X-EnterpriseOps-Service": key,
+                               "A2A-Version": "1.0"}
+                    recovered = requests.post(endpoint, headers=headers, json=get, timeout=15).json()["result"]
+                    self.assertEqual(recovered["artifacts"][0]["parts"][0]["data"], trace)
+                    for bad in ({"Authorization": "Bearer invalid"}, {"X-EnterpriseOps-Service": "invalid"}):
+                        self.assertEqual(requests.post(endpoint, headers=headers | bad, json=get, timeout=5).status_code, 401)
+                    _, other = run_command(cli, env, foreign, dsn, "advance", os.environ["EOPS_TEST_SUPERVISOR"], (url, key))
+                    other_headers = headers | {"Authorization": "Bearer " + other["ENTERPRISEOPS_REVIEW_TOKEN"]}
+                    denied = requests.post(endpoint.replace(str(run.scope.run_id), str(foreign.scope.run_id)),
+                                           headers=other_headers, json=get, timeout=5)
+                    self.assertEqual(denied.status_code, 404)
+                    self.assertNotIn(trace["fingerprint"], denied.text)

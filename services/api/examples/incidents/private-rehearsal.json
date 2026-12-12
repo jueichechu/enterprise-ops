@@ -8,13 +8,37 @@
     "read_release",
     "read_release"
   ],
-  "shared_trace_ids_across_services": 2,
+  "shared_trace_ids_across_services": 5,
   "direct_parent_link_verified": false,
   "cross_run_http_status": 401,
-  "northstar": "awaiting_review",
+  "northstar": "resolved",
   "contoso": "escalated",
   "contoso_reason": "runbook_missing_or_changed",
-  "browser_approval_observed": false,
-  "hosted_restart_verified": false,
-  "inference_cost": null
+  "browser_approval_observed": true,
+  "hosted_restart_verified": true,
+  "simulator_release": "v2.8.0",
+  "simulator_revision": 2,
+  "inference_cost": null,
+  "source_revision": "4582991",
+  "previous_release": "v2.8.1",
+  "simulator_healthy": true,
+  "same_result_after_restart": true,
+  "anonymous_http": {
+    "dashboard": 403,
+    "api": 404,
+    "sup": 404,
+    "incident": 404
+  },
+  "provider_usage": [
+    {
+      "candidatesTokenCount": 11,
+      "promptTokenCount": 91,
+      "totalTokenCount": 102
+    },
+    {
+      "candidatesTokenCount": 11,
+      "promptTokenCount": 88,
+      "totalTokenCount": 99
+    }
+  ]
 }

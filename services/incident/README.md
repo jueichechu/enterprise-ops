@@ -27,3 +27,11 @@ Incident traces include historical source references and versions selected from 
 To capture workflow timings locally, install `optional/requirements-traces.txt` in the API environment and add `--trace-output spans.json` to the incident evaluation. Join observations to cases using the run and operation IDs. Durations include child work; retrieval measures the specialist's authenticated search request. Model tokens and inference cost remain unmeasured for these deterministic cases. [Recorded local timings](../api/examples/incidents/workflow-timings.json)
 
 For configured services, set `ENTERPRISEOPS_TRACE_ENDPOINT` to the collector's OTLP/HTTP traces URL in each supervisor and specialist process. Export is opt-in. Spans carry operation names, correlation IDs and retrieval method/count. The readiness supervisor also times its isolated reviewer.
+
+### Advisory release summaries
+
+Add `--fixture-summaries` to the incident demo or evaluator to exercise one synthetic summary per proposal. The trace includes its call ID, release reference and reported usage. The fixture makes no external inference request.
+
+The optional Vertex adapter runs in the API. Set `ENTERPRISEOPS_SUMMARY_PROVIDER=vertex` and `ENTERPRISEOPS_SUMMARY_TARGET=projects/PROJECT/locations/REGION/publishers/google/models/MODEL` on a service with an attached inference identity. Set `ENTERPRISEOPS_EVIDENCE_SUMMARIES=1` on the incident specialist. Apply migration 0015 and its review-service grants, then provision one enabled ledger row for the exact run, action, proposal fingerprint, principal, provider and target.
+
+Only the verified release change and its two versions enter the prompt. The API reserves the call before sending it. A lost response or interrupted reservation consumes that allowance; retries read its state. Set the row's `enabled` flag to false to revoke access while retaining usage.

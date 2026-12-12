@@ -187,6 +187,14 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_i
             if history and history["citations"]:
                 visible = client.post(path + "/search/citations", json=history["citations"]).raise_for_status().json()
                 result = dict(result, history={**history, "citations": visible})
+            if os.getenv("ENTERPRISEOPS_EVIDENCE_SUMMARIES") == "1" and result.get("release_reference"):
+                method = "POST" if not inspect_only and result["status"] == "awaiting_review" else "GET"
+                try:
+                    advisory = client.request(method, path + "/evidence-summary/" + view["fingerprint"])
+                    if advisory.status_code == 200:
+                        result = dict(result, evidence_summary=advisory.json())
+                except (httpx.RequestError, ValueError):
+                    pass  # An advisory call cannot determine the workflow outcome.
             current = client.get(path).raise_for_status().json()
             if current["fingerprint"] != view["fingerprint"]:
                 raise ValueError("Proposal changed; advance the current version.")

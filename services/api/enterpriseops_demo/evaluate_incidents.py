@@ -20,7 +20,7 @@ from .incident_graph import initialize, observer_session, session_token, special
 from .retrieval import index_sources, sources
 
 
-def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None):
+def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None, fixture_summary=False):
     tenant = label["tenant"]
     scenario = next(s for s in SCENARIOS if s.tenant == tenant)
     with psycopg.connect(dsn("demo_admin")) as admin:
@@ -32,7 +32,7 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
         publish_rollback(publisher, run.scope, proposer, proposal)
     with psycopg.connect(dsn("demo_search_writer")) as writer:
         index_sources(writer, run, encoder)
-    token = observer_session(run, dsn, supervised=True)
+    token = observer_session(run, dsn, supervised=True, fixture_summary=fixture_summary)
     operation_id = uuid4()
     endpoint = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{operation_id}"
     headers = {"Authorization": "Bearer " + token}
@@ -85,13 +85,18 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
                                and all(known.get(c["source_ref"]) == c["source_version"] for c in citations),
         "stable_replay": trace == replay,
     }
+    if fixture_summary:
+        call = first.get("evidence_summary", {})
+        checks["summary_accounting"] = (call.get("state") == "completed" and call.get("provider") == "synthetic"
+                                        and (call.get("usage") or {}).get("totalTokenCount") == 64
+                                        and call == replay.get("evidence_summary"))
     correlation = {"run_id": str(run.scope.run_id), "operation_id": str(operation_id)} if observed_calls is not None else {}
     return {**correlation, "tenant": tenant, "case": label["case"], "completed": all(checks.values()), "checks": checks,
             "status": trace["status"], "reason": trace["events"][-1]["reason"], "release": release, "revision": revision,
             "healthy": healthy, "receipts": receipts, "worker_outcome": delivery.get("outcome"), "history": history}
 
 
-def evaluate(runtime, supervisor_python, model_dir, trace_output=None):
+def evaluate(runtime, supervisor_python, model_dir, trace_output=None, fixture_summary=False):
     raw = (API / "examples/incidents/cases.json").read_bytes()
     labels = json.loads(raw)
     encoder = SentenceEncoder(model_dir) if model_dir else None
@@ -106,6 +111,9 @@ def evaluate(runtime, supervisor_python, model_dir, trace_output=None):
         cli, env = initialize(runtime, API.parent / "incident/incident_runtime.py", origin, dsn)
         api_env = {k: v for k, v in env.items() if not k.startswith("ENTERPRISEOPS_")}
         api_env.update(ENTERPRISEOPS_APPROVALS_DSN=dsn("demo_review"), ENTERPRISEOPS_EVIDENCE_DB=str(ledger))
+        if fixture_summary:
+            api_env["ENTERPRISEOPS_SUMMARY_PROVIDER"] = "synthetic"
+            env["ENTERPRISEOPS_EVIDENCE_SUMMARIES"] = "1"
         if model_dir:
             api_env["ENTERPRISEOPS_EMBEDDING_DIR"] = str(model_dir)
         stack.enter_context(serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
@@ -120,14 +128,22 @@ def evaluate(runtime, supervisor_python, model_dir, trace_output=None):
         supervisor = stack.enter_context(supervisor_service(supervisor_python, origin, specialist, trace_endpoint=endpoint))
         for label in labels:
             try:
-                result = score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls if trace_output else None)
+                result = score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls if trace_output else None, fixture_summary)
             except (requests.RequestException, psycopg.Error, KeyError, ValueError) as error:
                 result = {"tenant": label["tenant"], "case": label["case"], "completed": False, "error": type(error).__name__}
             results.append(result)
+        accounting = {}
+        if fixture_summary:
+            with psycopg.connect(dsn("demo_admin")) as admin:
+                attempts, reported, tokens = admin.execute("""SELECT count(*),count(usage->>'totalTokenCount'),
+                    sum((usage->>'totalTokenCount')::integer) FROM enterpriseops_workflow.evidence_summary_calls
+                    WHERE provider='synthetic' AND started_at IS NOT NULL""").fetchone()
+            accounting["summary_usage"] = {"source": "synthetic fixture", "attempts": attempts,
+                "attempts_with_reported_total": reported, "reported_total_tokens": tokens, "inference_cost": None}
     if trace_output:
         save_traces(trace_output, records, observed_calls)
     completed = sum(case["completed"] for case in results)
-    return {"source": "synthetic", "execution": "local supervisor, specialist and deterministic rollback worker",
+    return {**accounting, "source": "synthetic", "execution": "local supervisor, specialist and deterministic rollback worker",
             "retrieval_model": MODEL_ID if encoder else "postgres-english-lexical-v1",
             "labels_sha256": sha256(raw).hexdigest(), "case_count": len(results), "completed": completed,
             "completion_rate": completed / len(results), "cases": results}
@@ -139,11 +155,12 @@ if __name__ == "__main__":
     parser.add_argument("--supervisor-python", required=True, type=Path)
     parser.add_argument("--embedding-dir", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fixture-summaries", action="store_true")
     parser.add_argument("--trace-output", type=Path, help="Verify local cross-service spans and save their timings")
     args = parser.parse_args()
     if args.trace_output and args.trace_output.resolve() == args.output.resolve():
         parser.error("--trace-output and --output require different files")
     report = evaluate(args.runtime_python.absolute(), args.supervisor_python.absolute(),
-                      args.embedding_dir.resolve() if args.embedding_dir else None, args.trace_output)
+                      args.embedding_dir.resolve() if args.embedding_dir else None, args.trace_output, args.fixture_summaries)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(f"{report['completed']}/{report['case_count']} synthetic incident tasks completed.")

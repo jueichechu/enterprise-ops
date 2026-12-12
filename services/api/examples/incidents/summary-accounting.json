@@ -1,0 +1,14 @@
+{
+  "execution": "local supervisor, specialist and deterministic rollback worker",
+  "labels_sha256": "09374302415a4c2d4ea315dc466dcb43bedc95310545ad90d932f623a95623b5",
+  "retrieval_model": "Xenova/all-MiniLM-L6-v2@751bff37182d3f1213fa05d7196b954e230abad9:int8-mean-l2-v1",
+  "case_count": 8,
+  "completed": 8,
+  "summary_usage": {
+    "source": "synthetic fixture",
+    "attempts": 8,
+    "attempts_with_reported_total": 8,
+    "reported_total_tokens": 512,
+    "inference_cost": null
+  }
+}

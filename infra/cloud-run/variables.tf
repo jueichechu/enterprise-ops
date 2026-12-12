@@ -113,3 +113,25 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "dashboard_proxy_port" {
+  description = "Optional localhost port for an IAM-authenticated operator's dashboard proxy."
+  type        = number
+  default     = null
+  validation {
+    condition = var.dashboard_proxy_port == null ? true : (
+      !var.dashboard_public && !contains(var.dashboard_invokers, "allUsers") &&
+      !contains(var.dashboard_invokers, "allAuthenticatedUsers") &&
+      floor(var.dashboard_proxy_port) == var.dashboard_proxy_port && var.dashboard_proxy_port >= 1 && var.dashboard_proxy_port <= 65535
+    )
+    error_message = "Use a valid localhost port and named dashboard invokers for the private proxy."
+  }
+}
+
+variable "incident_runbooks" {
+  description = "Run-scoped runbook bindings to versioned objects in controlled buckets."
+  type = list(object({
+    tenant_id = string, environment = string, incident_id = string, bucket = string, object_name = string
+  }))
+  default = []
+}

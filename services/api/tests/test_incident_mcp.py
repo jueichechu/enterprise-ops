@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import psycopg
+import httpx2 as httpx
 
 from enterpriseops_api.main import create_app
 from enterpriseops_api.seed import seed
@@ -19,6 +20,19 @@ from enterpriseops_demo.runbooks import demo_policy
 
 
 class ChoiceTest(unittest.TestCase):
+    def test_explicit_global_endpoint(self):
+        target = "projects/example-ops-dev/locations/global/publishers/google/models/gemini-3.1-flash-lite"
+        with patch.dict(os.environ, ENTERPRISEOPS_SUMMARY_PROVIDER="vertex", ENTERPRISEOPS_SUMMARY_TARGET=target):
+            provider = SummaryProvider.configured()
+        def reply(request):
+            if request.url.host == "metadata.google.internal":
+                return httpx.Response(200, json={"access_token": "fixture-token"}, headers={"Metadata-Flavor": "Google"})
+            self.assertEqual(str(request.url), "https://aiplatform.googleapis.com/v1/" + target + ":generateContent")
+            return httpx.Response(200, json={})
+        client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+        with patch("enterpriseops_api.summary_provider.httpx.AsyncClient", return_value=client):
+            asyncio.run(provider.choose_tool({"change": "fixture"}))
+
     def test_vertex_request_and_strict_selection(self):
         async def reply(_, payload):
             names = payload["toolConfig"]["functionCallingConfig"]["allowedFunctionNames"]

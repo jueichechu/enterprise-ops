@@ -5,7 +5,7 @@ output "dashboard_origin" {
 
 output "review_callback_uri" {
   description = "Exact redirect URI to register on the dashboard sign-in client."
-  value       = "${local.dashboard_origin}/auth/review/callback"
+  value       = "${local.review_origin}/auth/review/callback"
 }
 
 output "private_api_url" {

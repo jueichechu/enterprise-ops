@@ -7,7 +7,7 @@ resource "google_compute_subnetwork" "run" {
   name                     = "${var.run_name}-run"
   region                   = var.region
   network                  = google_compute_network.rehearsal.id
-  ip_cidr_range            = "10.146.0.0/26"
+  ip_cidr_range            = var.incident_rehearsal ? "10.146.0.0/24" : "10.146.0.0/26"
   private_ip_google_access = true
 }
 
@@ -114,10 +114,19 @@ resource "google_artifact_registry_repository" "images" {
 }
 
 resource "google_secret_manager_secret" "rehearsal" {
-  for_each  = toset(["db-admin", "db-approvals", "db-issuer", "oidc-client", "review-subject"])
+  for_each = setunion(toset(["db-admin", "db-approvals", "db-issuer", "oidc-client", "review-subject"]),
+  var.incident_rehearsal ? toset(["gate-seed", "ck-owner", "ck-writer", "db-worker", "incident-key", "north-session", "south-session"]) : toset([]))
   secret_id = "${var.run_name}-${each.key}"
 
   replication {
     auto {}
   }
+}
+
+resource "google_sql_database" "checkpoints" {
+  count = var.incident_rehearsal ? 1 : 0
+  # The dedicated owner prevents individual API deletion. Destroy the disposable parent instance instead.
+  deletion_policy = "ABANDON"
+  name            = "incident_checkpoints"
+  instance        = google_sql_database_instance.rehearsal.name
 }

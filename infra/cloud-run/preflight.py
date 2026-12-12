@@ -144,6 +144,13 @@ def main() -> int:
         if not re.fullmatch(r"[0-9]+", str(number)):
             raise ValueError("Google Cloud did not return a numeric project number.")
         callback = f"https://{prefix}-dashboard-{number}.{region}.run.app/auth/review/callback"
+        port = config.get("dashboard_proxy_port")
+        if port is not None:
+            if type(port) is not int or not 1 <= port <= 65535 or config.get("dashboard_public") or set(
+                config.get("dashboard_invokers", [])
+            ).intersection({"allUsers", "allAuthenticatedUsers"}):
+                raise ValueError("Private dashboard proxy configuration is invalid.")
+            callback = f"http://localhost:{port}/auth/review/callback"
         print(f"Dashboard callback  {callback}")
 
         services = check.read("Enabled APIs", "services", "list", "--enabled")

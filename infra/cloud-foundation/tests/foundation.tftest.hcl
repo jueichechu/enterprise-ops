@@ -54,3 +54,18 @@ run "one_private_database_initialization_job" {
     error_message = "The database initializer must use one bounded task and only the four required secrets."
   }
 }
+
+run "dispose_checkpoints_with_instance" {
+  command = plan
+  variables {
+    incident_rehearsal = true
+  }
+  assert {
+    condition = (
+      google_sql_database.checkpoints[0].deletion_policy == "ABANDON" &&
+      !google_sql_database_instance.rehearsal.deletion_protection &&
+      !google_sql_database_instance.rehearsal.settings[0].deletion_protection_enabled
+    )
+    error_message = "The disposable instance must own teardown of the separately owned checkpoint database."
+  }
+}

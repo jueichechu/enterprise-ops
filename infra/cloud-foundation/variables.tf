@@ -41,3 +41,9 @@ variable "initializer_image" {
     error_message = "Pin the database initializer image by digest."
   }
 }
+
+variable "incident_rehearsal" {
+  description = "Prepare the private two-case incident rehearsal and its checkpoint database."
+  type        = bool
+  default     = false
+}

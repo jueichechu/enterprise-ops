@@ -1,10 +1,10 @@
 locals {
-  database_secret_env = var.initializer_image == null ? {} : {
+  database_secret_env = var.initializer_image == null ? {} : merge({
     ENTERPRISEOPS_DATABASE_ADMIN_DSN         = "db-admin"
     ENTERPRISEOPS_APPROVALS_DSN              = "db-approvals"
     ENTERPRISEOPS_SESSION_ISSUER_DSN         = "db-issuer"
     ENTERPRISEOPS_REHEARSAL_REVIEWER_SUBJECT = "review-subject"
-  }
+  }, var.incident_rehearsal ? { ENTERPRISEOPS_GATE_SEED = "gate-seed" } : {})
 }
 
 resource "google_service_account" "initializer" {
@@ -47,7 +47,9 @@ resource "google_cloud_run_v2_job" "initializer" {
       }
 
       containers {
-        image = var.initializer_image
+        image   = var.initializer_image
+        command = ["python"]
+        args    = ["-m", "enterpriseops_demo.cloud_database"]
 
         resources {
           limits = { cpu = "1", memory = "512Mi" }
@@ -80,5 +82,5 @@ resource "google_cloud_run_v2_job" "initializer" {
     }
   }
 
-  depends_on = [google_compute_forwarding_rule.postgres, google_secret_manager_secret_iam_member.initializer]
+  depends_on = [google_sql_database.checkpoints, google_compute_forwarding_rule.postgres, google_secret_manager_secret_iam_member.initializer]
 }

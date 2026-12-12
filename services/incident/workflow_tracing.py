@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 import os
+import sys
 from urllib.parse import urlsplit
 
 from opentelemetry import trace
@@ -19,21 +20,26 @@ _provider = None
 def configure(service):
     global _provider, _tracer
     endpoint = os.environ.get("ENTERPRISEOPS_TRACE_ENDPOINT")
-    if not endpoint or _tracer is not None:
+    log_spans = os.getenv("ENTERPRISEOPS_TRACE_STDOUT") == "1"
+    if (not endpoint and not log_spans) or _tracer is not None:
         return
-    url = urlsplit(endpoint)
-    if (not url.hostname or url.username or url.password or url.query or url.fragment or
+    url = urlsplit(endpoint or "")
+    if endpoint and (not url.hostname or url.username or url.password or url.query or url.fragment or
             not (url.scheme == "https" or url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"})):
         raise ValueError("Configure an HTTPS trace collector or a loopback collector.")
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter, SimpleSpanProcessor
 
     provider = TracerProvider(resource=Resource({"service.name": service}))
-    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, headers={}, timeout=2),
-                                                   max_queue_size=512, max_export_batch_size=64,
-                                                   schedule_delay_millis=200))
+    if endpoint:
+        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, headers={}, timeout=2),
+                                                       max_queue_size=512, max_export_batch_size=64,
+                                                       schedule_delay_millis=200))
+    if log_spans:
+        provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter(
+            out=sys.stdout, formatter=lambda s: s.to_json(indent=None) + "\n")))
     _provider = provider
     _tracer = provider.get_tracer("enterpriseops.workflow")
 

@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-12",
+  "environment": "Private Cloud Run with synthetic incidents",
+  "model": "gemini-3.1-flash-lite",
+  "live_calls": 2,
+  "provider_reported_tokens": 201,
+  "selected_tools": [
+    "read_release",
+    "read_release"
+  ],
+  "shared_trace_ids_across_services": 2,
+  "direct_parent_link_verified": false,
+  "cross_run_http_status": 401,
+  "northstar": "awaiting_review",
+  "contoso": "escalated",
+  "contoso_reason": "runbook_missing_or_changed",
+  "browser_approval_observed": false,
+  "hosted_restart_verified": false,
+  "inference_cost": null
+}

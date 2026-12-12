@@ -28,9 +28,9 @@ class SummaryProvider:
             return cls(mode, "fixture-v1")
         target = os.environ.get("ENTERPRISEOPS_SUMMARY_TARGET", "")
         if mode != "vertex" or not re.fullmatch(
-            r"projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/[a-z]+-[a-z0-9]+[0-9]/publishers/google/models/gemini-[a-z0-9.-]+", target
+            r"projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/(?:global|[a-z]+-[a-z0-9]+[0-9])/publishers/google/models/gemini-[a-z0-9.-]+", target
         ):
-            raise ValueError("Configure a regional Vertex publisher model for release summaries.")
+            raise ValueError("Configure a Vertex publisher model for release summaries.")
         return cls(mode, target)
 
     async def generate(self, facts):
@@ -61,7 +61,8 @@ class SummaryProvider:
 
     async def request(self, payload):
         region = self.target.split("/")[3]
-        url = f"https://{region}-aiplatform.googleapis.com/v1/{self.target}:generateContent"
+        host = "aiplatform.googleapis.com" if region == "global" else f"{region}-aiplatform.googleapis.com"
+        url = f"https://{host}/v1/{self.target}:generateContent"
         async with asyncio.timeout(6), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=4) as client:
             identity = await client.get(
                 "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",

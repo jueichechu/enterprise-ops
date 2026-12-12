@@ -164,12 +164,12 @@ def assign_readiness(dsn, run, assessment_id):
 
 
 def provision_scenario(
-    admin, scenario: Scenario, *, reviewer_identity: tuple[str, str] | None = None,
+    admin, scenario: Scenario, *, reviewer_identity: tuple[str, str] | None = None, runbook_pin: str | None = None,
 ) -> tuple[DemoRun, UUID, RollbackProposal]:
     scope = RunScope(scenario.tenant, "demo", uuid4())
     proposer, reviewer, executor, verifier = (uuid4() for _ in range(4))
-    runbook_refs = ()
-    if reviewer_identity is None:
+    runbook_refs = (runbook_pin,) if runbook_pin else ()
+    if reviewer_identity is None and not runbook_refs:
         policy = demo_policy()
         source = policy.sources[(scope.tenant_id, scope.environment, scenario.incident)]
         runbook_refs = (runbook_reference(policy.reader(source)),)

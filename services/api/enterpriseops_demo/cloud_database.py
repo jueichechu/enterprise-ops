@@ -1,6 +1,10 @@
 """Initialize the disposable Cloud SQL database and one assigned investigation."""
 
+from hashlib import sha256
+import json
 import os
+import re
+from uuid import uuid4
 from pathlib import Path
 import sys
 
@@ -15,7 +19,7 @@ from .__main__ import API, SCENARIOS, provision_scenario
 
 
 def initialize(
-    admin_dsn: str, approvals_dsn: str, issuer_dsn: str, host: str, issuer: str, subject: str,
+    admin_dsn: str, approvals_dsn: str, issuer_dsn: str, host: str, issuer: str, subject: str, *, gate=None,
 ) -> bool:
     if not issuer.startswith("https://") or not subject.strip():
         raise ValueError("A reviewer identity is required.")
@@ -54,10 +58,53 @@ def initialize(
             admin.execute(migration.removeprefix("BEGIN;").removesuffix("COMMIT;"))
 
         admin.execute(Path(__file__).with_name("grants.sql").read_text(encoding="utf-8"))
-        run, proposer, proposal = provision_scenario(admin, SCENARIOS[0], reviewer_identity=(issuer, subject))
-        with admin.cursor() as cursor:
-            record_rollback_proposal(cursor, run.scope, proposer, proposal)
+        if gate is None:
+            run, proposer, proposal = provision_scenario(admin, SCENARIOS[0], reviewer_identity=(issuer, subject))
+            with admin.cursor() as cursor:
+                record_rollback_proposal(cursor, run.scope, proposer, proposal)
+        else:
+            for role, field in (("ck_owner", "owner_password"), ("ck_writer", "writer_password")):
+                if len(gate[field]) < 24:
+                    raise ValueError("Fresh checkpoint logins are required.")
+                admin.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(gate[field])))
+            admin.execute("GRANT ck_owner TO CURRENT_USER")
+            admin.execute("ALTER DATABASE incident_checkpoints OWNER TO ck_owner")
+            manifest = seed_gate(admin, gate, issuer, subject)
+    if gate is not None:
+        print(json.dumps({"gate_cases": manifest}), flush=True)
     return True
+
+
+def seed_gate(admin, gate, issuer, subject):
+    if len(gate["worker_password"]) < 24 or not re.fullmatch(
+        r"projects/[a-z][a-z0-9-]+/locations/global/publishers/google/models/gemini-[a-z0-9.-]+", gate["target"]
+    ):
+        raise ValueError("Invalid hosted incident configuration.")
+    admin.execute(sql.SQL("ALTER ROLE demo_worker LOGIN PASSWORD {}").format(sql.Literal(gate["worker_password"])))
+    if len({gate["cases"][s.tenant]["token"] for s in SCENARIOS}) != len(SCENARIOS):
+        raise ValueError("Each rehearsal run requires a distinct session.")
+    manifest = []
+    for scenario in SCENARIOS:
+        case = gate["cases"][scenario.tenant]
+        if not re.fullmatch(r"runbook-sha256/[a-f0-9]{64}", case["pin"]) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", case["token"]):
+            raise ValueError("Supply the pinned object and fresh scoped observation token.")
+        run, proposer, proposal = provision_scenario(admin, scenario, reviewer_identity=(issuer, subject), runbook_pin=case["pin"])
+        principal = uuid4()
+        with admin.cursor() as cursor:
+            fingerprint = record_rollback_proposal(cursor, run.scope, proposer, proposal)
+            cursor.execute("""INSERT INTO enterpriseops_workflow.incident_supervisors
+                (tenant_id, environment, run_id, principal_id) VALUES (%s,%s,%s,%s)""", (*run.scope.key, principal))
+            cursor.execute("""INSERT INTO enterpriseops_workflow.approval_run_sessions
+                (tenant_id,environment,run_id,principal_id,token_digest,expires_at)
+                VALUES (%s,%s,%s,%s,%s,clock_timestamp()+interval '90 minutes')""",
+                (*run.scope.key, principal, sha256(case["token"].encode()).digest()))
+            cursor.execute("""INSERT INTO enterpriseops_workflow.evidence_summary_calls
+                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose)
+                VALUES (%s,%s,%s,%s,%s,%s,'vertex',%s,'tool_choice')""",
+                (*run.scope.key, run.action_id, fingerprint, principal, gate["target"]))
+        manifest.append({"tenant": scenario.tenant, "run_id": str(run.scope.run_id), "action_id": str(run.action_id),
+                         "executor": str(run.executor), "verifier": str(run.verifier), "operation": str(uuid4())})
+    return manifest
 
 
 def main() -> int:
@@ -69,11 +116,12 @@ def main() -> int:
             os.environ["ENTERPRISEOPS_REHEARSAL_DATABASE_HOST"],
             os.environ["ENTERPRISEOPS_OIDC_ISSUER"],
             os.environ["ENTERPRISEOPS_REHEARSAL_REVIEWER_SUBJECT"],
+            gate=json.loads(os.environ["ENTERPRISEOPS_GATE_SEED"]) if "ENTERPRISEOPS_GATE_SEED" in os.environ else None,
         )
     except (psycopg.Error, KeyError, OSError, ValueError):
         print("Rehearsal database initialization failed. Check the private login settings and database state.", file=sys.stderr)
         return 1
-    print("Initialized one assigned investigation." if created else "Found an existing workflow schema. Checking runtime logins.")
+    print("Initialized assigned investigations." if created else "Found an existing workflow schema. Checking runtime logins.")
     return check_runtime_logins()
 
 

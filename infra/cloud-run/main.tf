@@ -12,6 +12,8 @@ locals {
   dashboard_name   = "${var.name_prefix}-dashboard"
   dashboard_origin = "https://${local.dashboard_name}-${data.google_project.deployment.number}.${var.region}.run.app"
 
+  review_origin = var.dashboard_proxy_port == null ? local.dashboard_origin : "http://localhost:${var.dashboard_proxy_port}"
+
   oidc_env = {
     ENTERPRISEOPS_OIDC_ISSUER   = var.oidc.issuer
     ENTERPRISEOPS_OIDC_AUDIENCE = var.oidc.client_id
@@ -94,7 +96,10 @@ resource "google_cloud_run_v2_service" "api" {
       dynamic "env" {
         for_each = merge(local.oidc_env, {
           ENTERPRISEOPS_OIDC_JWKS_URL = var.oidc.jwks_url
-        })
+          }, local.tool_model == null ? {} : {
+          ENTERPRISEOPS_SUMMARY_PROVIDER = "vertex"
+          ENTERPRISEOPS_SUMMARY_TARGET   = local.tool_target
+        }, length(var.incident_runbooks) == 0 ? {} : { ENTERPRISEOPS_RUNBOOK_SOURCES = jsonencode(var.incident_runbooks) })
 
         content {
           name  = env.key
@@ -171,7 +176,7 @@ resource "google_cloud_run_v2_service" "dashboard" {
 
       dynamic "env" {
         for_each = merge(local.oidc_env, {
-          ENTERPRISEOPS_WEB_ORIGIN             = local.dashboard_origin
+          ENTERPRISEOPS_WEB_ORIGIN             = local.review_origin
           ENTERPRISEOPS_API_URL                = google_cloud_run_v2_service.api.uri
           ENTERPRISEOPS_API_AUTH               = "cloud-run"
           ENTERPRISEOPS_OIDC_AUTHORIZATION_URL = var.oidc.authorization_url

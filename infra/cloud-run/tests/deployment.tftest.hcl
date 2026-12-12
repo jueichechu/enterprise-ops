@@ -151,18 +151,31 @@ run "private_incident_runtime" {
   command = plan
 
   variables {
+    dashboard_proxy_port = 3001
     checkpoint_initializer = {
       database     = "incident_checkpoints"
       runtime_role = "incident_writer"
       owner_dsn    = { secret = "checkpoint-owner", version = "2" }
     }
     incident_runtime = {
+      tool_model       = { location = "global", id = "gemini-3.1-flash-lite" }
       supervisor_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/supervisor@sha256:3333333333333333333333333333333333333333333333333333333333333333"
       specialist_image = "us-west1-docker.pkg.dev/example-ops-dev/containers/incident@sha256:4444444444444444444444444444444444444444444444444444444444444444"
       service_key      = { secret = "incident-service-key", version = "1" }
       checkpoint_dsn   = { secret = "incident-checkpoints", version = "1" }
       invokers         = ["serviceAccount:caller@example-ops-dev.iam.gserviceaccount.com"]
     }
+  }
+
+  assert {
+    condition = (
+      output.review_callback_uri == "http://localhost:3001/auth/review/callback" &&
+      toset(google_project_iam_custom_role.tool_inference[0].permissions) == toset(["aiplatform.endpoints.predict"]) &&
+      google_project_iam_member.api_tool_inference[0].member == google_service_account.api.member &&
+      one([for e in google_cloud_run_v2_service.api.template[0].containers[0].env : e.value if e.name == "ENTERPRISEOPS_SUMMARY_TARGET"]) ==
+      "projects/example-ops-dev/locations/global/publishers/google/models/gemini-3.1-flash-lite"
+    )
+    error_message = "Only the API identity needs prediction permission and the operator-selected target."
   }
 
   assert {

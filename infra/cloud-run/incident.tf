@@ -2,6 +2,8 @@ variable "incident_runtime" {
   description = "Optional private supervisor and incident specialist, with existing secret versions."
   type = object({
     invokers         = optional(set(string), [])
+    trace_to_logs    = optional(bool, false)
+    tool_model       = optional(object({ location = string, id = string }))
     supervisor_image = string
     specialist_image = string
     service_key      = object({ secret = string, version = string })
@@ -9,6 +11,13 @@ variable "incident_runtime" {
   })
   default = null
 
+  validation {
+    condition = try(var.incident_runtime.tool_model, null) == null ? true : (
+      contains([var.region, "global"], var.incident_runtime.tool_model.location) &&
+      can(regex("^gemini-[a-z0-9.-]+$", var.incident_runtime.tool_model.id))
+    )
+    error_message = "Select a Gemini model in the deployment region or explicitly select global."
+  }
   validation {
     condition = var.incident_runtime == null ? true : alltrue([
       for member in var.incident_runtime.invokers : can(regex("^serviceAccount:[^@ ]+@[^@ ]+\\.gserviceaccount\\.com$", member))
@@ -36,6 +45,27 @@ variable "incident_runtime" {
   }
 }
 
+locals {
+  tool_model = try(var.incident_runtime.tool_model, null)
+  tool_target = local.tool_model == null ? null : format("projects/%s/locations/%s/publishers/google/models/%s",
+  var.project_id, local.tool_model.location, local.tool_model.id)
+}
+
+resource "google_project_iam_custom_role" "tool_inference" {
+  count       = local.tool_model == null ? 0 : 1
+  project     = var.project_id
+  role_id     = "${replace(var.name_prefix, "-", "_")}_tool_predict"
+  title       = "Incident tool selection"
+  permissions = ["aiplatform.endpoints.predict"]
+}
+
+resource "google_project_iam_member" "api_tool_inference" {
+  count   = local.tool_model == null ? 0 : 1
+  project = var.project_id
+  role    = google_project_iam_custom_role.tool_inference[0].name
+  member  = google_service_account.api.member
+}
+
 module "specialist" {
   count               = var.incident_runtime == null ? 0 : 1
   source              = "./modules/private-runtime"
@@ -44,10 +74,11 @@ module "specialist" {
   subnet              = data.google_compute_subnetwork.services.name
   image               = var.incident_runtime.specialist_image
   deletion_protection = var.deletion_protection
-  env = {
+  env = merge({
     ENTERPRISEOPS_API_URL      = google_cloud_run_v2_service.api.uri
     ENTERPRISEOPS_RUNTIME_AUTH = "cloud-run"
-  }
+    }, local.tool_model == null ? {} : { ENTERPRISEOPS_INCIDENT_TOOL_CHOICE = "1" },
+  var.incident_runtime.trace_to_logs ? { ENTERPRISEOPS_TRACE_STDOUT = "1" } : {})
   secrets = {
     ENTERPRISEOPS_SPECIALIST_KEY          = var.incident_runtime.service_key
     ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN = var.incident_runtime.checkpoint_dsn
@@ -62,11 +93,11 @@ module "supervisor" {
   subnet              = data.google_compute_subnetwork.services.name
   image               = var.incident_runtime.supervisor_image
   deletion_protection = var.deletion_protection
-  env = {
+  env = merge({
     ENTERPRISEOPS_API_URL        = google_cloud_run_v2_service.api.uri
     ENTERPRISEOPS_SPECIALIST_URL = module.specialist[0].uri
     ENTERPRISEOPS_RUNTIME_AUTH   = "cloud-run"
-  }
+  }, var.incident_runtime.trace_to_logs ? { ENTERPRISEOPS_TRACE_STDOUT = "1" } : {})
   secrets = { ENTERPRISEOPS_SPECIALIST_KEY = var.incident_runtime.service_key }
 }
 

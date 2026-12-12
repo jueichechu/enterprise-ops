@@ -90,8 +90,9 @@ async def delegate(runtime_python, run_id, action_id, operation_id, specialist_u
         else:
             child_env = {key: os.environ[key] for key in ("PATH", "HOME", "ENTERPRISEOPS_API_URL",
                          "ENTERPRISEOPS_REVIEW_TOKEN", "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN")}
-            if "ENTERPRISEOPS_RUNTIME_AUTH" in os.environ:
-                child_env["ENTERPRISEOPS_RUNTIME_AUTH"] = os.environ["ENTERPRISEOPS_RUNTIME_AUTH"]
+            for setting in ("ENTERPRISEOPS_RUNTIME_AUTH", "ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"):
+                if setting in os.environ:
+                    child_env[setting] = os.environ[setting]
             program = Path(__file__).resolve().parents[1] / "incident" / "incident_runtime.py"
             child = await asyncio.create_subprocess_exec(
                 runtime_python, str(program), "advance", "--run-id", str(run_id), "--action-id", str(action_id),

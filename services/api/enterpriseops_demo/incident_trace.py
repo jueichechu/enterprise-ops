@@ -19,7 +19,7 @@ from .__main__ import API, free_port, provision, run_pending_rollbacks, serve, t
 from .incident_graph import initialize, run_command, session_token, specialist_service, supervisor_service
 
 
-def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None:
+def rehearse(python: Path, directory: Path, dsn, supervisor_python=None, fixture_tool=False) -> None:
     runs = provision(dsn)
     ledger = directory / "evidence.sqlite3"
     seed(ledger)
@@ -29,6 +29,9 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
     cli, graph_env = initialize(python, API.parent / "incident" / "incident_runtime.py", origin, dsn)
     api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger),
                      "ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK": "1"}
+    if fixture_tool:
+        graph_env["ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"] = "1"
+        api_env["ENTERPRISEOPS_SUMMARY_PROVIDER"] = "synthetic"
     with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
                 "--host", "127.0.0.1", "--port", str(port)], API, api_env, origin + "/health", Event()), ExitStack() as stack:
         specialist = stack.enter_context(specialist_service(cli, graph_env)) if supervisor_python else None
@@ -52,6 +55,11 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
                 assert trace["trace_id"] == receipt.json()["child_id"]
                 assert trace["operation_id"] == command[-1]
                 assert UUID(trace["trace_id"])
+            if fixture_tool:
+                observation = trace["tool_observation"]
+                assert observation["provider"] == "synthetic"
+                assert observation["selected_tool"] == ("read_release" if run == runs[0] else "read_runbook")
+                assert observation["verified"] == (run == runs[0])
             if run == runs[0]:
                 assert trace["status"] == "awaiting_review"
                 assert advance() == trace
@@ -71,7 +79,8 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None) -> None
                 assert trace["status"] == "resolved" and trace["task_id"]
                 assert [item["status"] for item in trace["events"]] == ["awaiting_review", "awaiting_worker", "resolved"]
             else:
-                assert trace["status"] == "escalated" and trace["events"][-1]["reason"] == "runbook_missing_or_changed"
+                assert trace["status"] == "escalated"
+                assert trace["events"][-1]["reason"] == ("selected_evidence_unverified" if fixture_tool else "runbook_missing_or_changed")
             assert advance() == trace
             if previous_token:
                 foreign = subprocess.run(command, env=session_env | {"ENTERPRISEOPS_REVIEW_TOKEN": previous_token},
@@ -88,9 +97,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-python", required=True, type=Path)
     parser.add_argument("--supervisor-python", type=Path)
+    parser.add_argument("--fixture-tool-choice", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory(dir="/tmp", prefix="eops-incident-") as temp, temporary_database(Path(temp)) as dsn:
-        rehearse(args.runtime_python.absolute(), Path(temp), dsn, args.supervisor_python)
+        rehearse(args.runtime_python.absolute(), Path(temp), dsn, args.supervisor_python, args.fixture_tool_choice)
 
 
 if __name__ == "__main__":

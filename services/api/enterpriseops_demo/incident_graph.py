@@ -76,7 +76,7 @@ def supervisor_service(python, api_origin, specialist=None, reviewer_python=None
         yield origin
 
 
-def observer_session(run, dsn, *, supervised, fixture_summary=False):
+def observer_session(run, dsn, *, supervised, fixture_summary=False, fixture_tool=False):
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
@@ -87,19 +87,20 @@ def observer_session(run, dsn, *, supervised, fixture_summary=False):
                 SELECT tenant_id, environment, run_id, principal_id FROM enterpriseops_workflow.identity_run_memberships
                  WHERE issuer=%s AND subject=%s AND run_id=%s ON CONFLICT DO NOTHING""",
                           (ISSUER, subject, run.scope.run_id))
-        if fixture_summary:
+        if fixture_summary or fixture_tool:
             admin.execute("""INSERT INTO enterpriseops_workflow.evidence_summary_calls
-                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target)
-                SELECT p.tenant_id,p.environment,p.run_id,p.action_id,p.fingerprint,m.principal_id,'synthetic','fixture-v1'
+                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose)
+                SELECT p.tenant_id,p.environment,p.run_id,p.action_id,p.fingerprint,m.principal_id,'synthetic','fixture-v1',%s
                 FROM enterpriseops_workflow.rollback_proposals p
                 JOIN enterpriseops_workflow.identity_run_memberships m USING (tenant_id,environment,run_id)
                 WHERE p.run_id=%s AND p.action_id=%s AND m.issuer=%s AND m.subject=%s ON CONFLICT DO NOTHING""",
-                (run.scope.run_id, run.action_id, ISSUER, subject))
+                ("tool_choice" if fixture_tool else "summary", run.scope.run_id, run.action_id, ISSUER, subject))
     return session_token(run, dsn, subject)
 
 
 def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None, *, supervisor_url=None):
     token = observer_session(run, dsn, supervised=bool(supervisor_python or supervisor_url),
+                             fixture_tool=graph_env.get("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1",
                              fixture_summary=graph_env.get("ENTERPRISEOPS_EVIDENCE_SUMMARIES") == "1")
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]
     if supervisor_url:
@@ -121,8 +122,10 @@ def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, speciali
 
 
 @contextmanager
-def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None, *, fixture_summary=False):
+def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None, *, fixture_summary=False, fixture_tool=False):
     cli, env = initialize(python, runtime_script, origin, dsn)
+    if fixture_tool:
+        env["ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"] = "1"
     if fixture_summary:
         env["ENTERPRISEOPS_EVIDENCE_SUMMARIES"] = "1"
     with ExitStack() as stack:

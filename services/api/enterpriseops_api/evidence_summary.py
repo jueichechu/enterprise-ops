@@ -12,13 +12,31 @@ from psycopg.types.json import Jsonb
 from .approval_api import Credential, _proposal_view, _session, approval_error
 from .deployments import ReleaseEvidenceUnavailable, read_bound_release
 from .simulator import Fingerprint
-from .summary_provider import parse_response
+from .summary_provider import parse_response, parse_tool_choice
 from .workflow_intake import scoped_transaction
 
 
-def create_summary_router(dsn, database, provider):
+def release_facts(database, scope, proposal):
+    try:
+        evidence = read_bound_release(database, scope.tenant_id, proposal)
+    except ReleaseEvidenceUnavailable:
+        raise approval_error(409, "Release evidence cannot be verified.") from None
+    if not evidence:
+        raise approval_error(409, "Release evidence is missing.")
+    facts = {"change": evidence.detail.change, "previous": evidence.detail.previousRelease,
+             "deployed": evidence.detail.deployedRelease}
+    encoded = json.dumps(facts, sort_keys=True, ensure_ascii=False).encode()
+    if len(encoded) > 2048:
+        raise approval_error(409, "Release evidence exceeds the summary input limit.")
+    digest = sha256(encoded).hexdigest()
+    return evidence, facts, digest
+
+
+def create_summary_router(dsn, database, provider, *, tool_choice=False):
     router = APIRouter()
-    path = "/v1/approval-runs/{run_id}/proposals/{action_id}/evidence-summary/{fingerprint}"
+    purpose = "tool_choice" if tool_choice else "summary"
+    route = "tool-choice" if tool_choice else "evidence-summary"
+    path = "/v1/approval-runs/{run_id}/proposals/{action_id}/" + route + "/{fingerprint}"
 
     def access(run_id, action_id, fingerprint, credentials, reserve=False):
         with _session(dsn, run_id, credentials) as (cursor, session):
@@ -29,21 +47,10 @@ def create_summary_router(dsn, database, provider):
             row = cursor.execute("""SELECT call_id,state,evidence_hash,summary,usage
                 FROM enterpriseops_workflow.evidence_summary_calls
                 WHERE (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target)
-                     =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled FOR UPDATE""", key).fetchone()
+                     =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled AND purpose=%s FOR UPDATE""", (*key, purpose)).fetchone()
             if row is None:
                 raise approval_error(404, "No assigned summary call.")
-            try:
-                evidence = read_bound_release(database, session.scope.tenant_id, view.proposal)
-            except ReleaseEvidenceUnavailable:
-                raise approval_error(409, "Release evidence cannot be verified.") from None
-            if not evidence:
-                raise approval_error(409, "Release evidence is missing.")
-            facts = {"change": evidence.detail.change, "previous": evidence.detail.previousRelease,
-                     "deployed": evidence.detail.deployedRelease}
-            encoded = json.dumps(facts, sort_keys=True, ensure_ascii=False).encode()
-            if len(encoded) > 2048:
-                raise approval_error(409, "Release evidence exceeds the summary input limit.")
-            digest = sha256(encoded).hexdigest()
+            evidence, facts, digest = release_facts(database, session.scope, view.proposal)
             call_id, state, saved_hash, summary, usage = row
             if saved_hash and saved_hash != digest:
                 raise approval_error(409, "Release evidence has changed.")
@@ -54,7 +61,7 @@ def create_summary_router(dsn, database, provider):
                 state = "reserved"
         return session.scope, facts, admitted, {"call_id": str(call_id), "state": state, "provider": provider.mode,
             "target": provider.target, "evidence_ref": evidence.sourceRecordId, "evidence_hash": digest,
-            "summary": summary, "usage": usage, "cost": None}
+            ("selected_tool" if tool_choice else "summary"): summary, "usage": usage, "cost": None}
 
     @router.get(path)
     def read(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response):
@@ -68,8 +75,9 @@ def create_summary_router(dsn, database, provider):
         if not admitted:
             return result
         try:
-            body = asyncio.run(provider.generate(facts))
-            summary, usage = parse_response(body) if isinstance(body, dict) else (None, None)
+            body = asyncio.run(provider.choose_tool(facts) if tool_choice else provider.generate(facts))
+            parse = parse_tool_choice if tool_choice else parse_response
+            summary, usage = parse(body) if isinstance(body, dict) else (None, None)
         except (httpx.HTTPError, TimeoutError, ValueError, KeyError, RecursionError):
             summary, usage = None, None
         # Account for the attempt even when the review session expires during inference.

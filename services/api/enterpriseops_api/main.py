@@ -10,6 +10,7 @@ from .deployments import DEFAULT_DATABASE, check_store, read_deployment
 from .identity_sessions import IdentityConfig, create_identity_session_router
 from .incident_delegations import create_delegation_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
+from .incident_mcp import create_incident_mcp_router
 from .evidence_summary import create_summary_router
 from .summary_provider import SummaryProvider
 from .embeddings import SentenceEncoder
@@ -44,6 +45,9 @@ def create_app(
         app.include_router(create_readiness_delegation_router(approval_dsn))
         if summary_provider:
             app.include_router(create_summary_router(approval_dsn, database, summary_provider))
+            app.include_router(create_summary_router(approval_dsn, database, summary_provider, tool_choice=True))
+            app.include_router(create_incident_mcp_router(approval_dsn, database, summary_provider,
+                                                         RunbookPolicy(runbook_sources or {}, runbook_reader)))
         app.include_router(create_search_router(approval_dsn, encoder))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))

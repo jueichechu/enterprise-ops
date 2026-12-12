@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from workflow_tracing import span, trace
+from assigned_tool import observe_tool
 from cloud_identity import runtime_auth
 
 import httpx
@@ -32,6 +33,7 @@ class IncidentState(TypedDict):
     status: str
     events: list[dict[str, str]]
     release_reference: str
+    tool_observation: dict
     history: HistoricalEvidence
     runbook_reference: str
     task_id: str
@@ -98,6 +100,11 @@ def incident_graph(client, path, fingerprint, saver):
         return {"status": "collect_evidence"}
 
     def collect_evidence(state):
+        if os.getenv("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1" and "tool_observation" not in state:
+            observation = observe_tool(client, path, fingerprint)
+            state = dict(state, tool_observation=observation)
+            if not observation["verified"]:
+                return event(state, "escalated", observation.get("reason", "selected_evidence_unverified"))
         release_response = client.get(path + "/release-evidence")
         if release_response.status_code == 503:
             return event(state, "escalated", "release_verification_unavailable")
@@ -114,6 +121,8 @@ def incident_graph(client, path, fingerprint, saver):
         if (not book or current["fingerprint"] != fingerprint or book["proposal_fingerprint"] != fingerprint
                 or book["evidence_reference"] not in current["proposal"]["evidence_refs"]):
             return event(state, "escalated", "runbook_missing_or_changed")
+        if state.get("tool_observation") and state["tool_observation"].get("reference") not in current["proposal"]["evidence_refs"]:
+            return event(state, "escalated", "selected_evidence_unverified")
         if current["decision"]:
             return dict(state, status="observe")
         ready = event(state, "awaiting_review", "deployment_and_runbook_verified")
@@ -187,6 +196,11 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_i
             if history and history["citations"]:
                 visible = client.post(path + "/search/citations", json=history["citations"]).raise_for_status().json()
                 result = dict(result, history={**history, "citations": visible})
+            observed = result.get("tool_observation")
+            if observed and observed.get("call_id"):
+                choice = client.get(path + "/tool-choice/" + view["fingerprint"]).raise_for_status().json()
+                if choice["call_id"] != observed["call_id"] or choice["selected_tool"] != observed["selected_tool"]:
+                    raise ValueError("Tool assignment changed before delivery.")
             if os.getenv("ENTERPRISEOPS_EVIDENCE_SUMMARIES") == "1" and result.get("release_reference"):
                 method = "POST" if not inspect_only and result["status"] == "awaiting_review" else "GET"
                 try:

@@ -6,3 +6,4 @@
 !cloud_identity.py
 !observe.py
 !workflow_tracing.py
+!assigned_tool.py

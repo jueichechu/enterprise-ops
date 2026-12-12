@@ -35,3 +35,9 @@ Add `--fixture-summaries` to the incident demo or evaluator to exercise one synt
 The optional Vertex adapter runs in the API. Set `ENTERPRISEOPS_SUMMARY_PROVIDER=vertex` and `ENTERPRISEOPS_SUMMARY_TARGET=projects/PROJECT/locations/REGION/publishers/google/models/MODEL` on a service with an attached inference identity. Set `ENTERPRISEOPS_EVIDENCE_SUMMARIES=1` on the incident specialist. Apply migration 0015 and its review-service grants, then provision one enabled ledger row for the exact run, action, proposal fingerprint, principal, provider and target.
 
 Only the verified release change and its two versions enter the prompt. The API reserves the call before sending it. A lost response or interrupted reservation consumes that allowance; retries read its state. Set the row's `enabled` flag to false to revoke access while retaining usage.
+
+### Model-selected evidence read
+
+Add `--fixture-tool-choice` to the supervised `enterpriseops_demo.incident_trace` rehearsal to exercise a successful release check and escalation on a changed runbook. The fixture uses the same MCP route as the Vertex adapter.
+
+For a configured deployment, apply migration 0016 and its review-service grant, set the call row's `purpose` to `tool_choice`, and enable `ENTERPRISEOPS_INCIDENT_TOOL_CHOICE=1` on the specialist. The existing one-call allowance covers either a summary or a tool choice. The model can select only `read_release` or `read_runbook`; the API binds the read to the principal and proposal and records its observation for replay.

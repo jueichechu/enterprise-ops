@@ -39,7 +39,7 @@ export function WorkspaceProvider({ workspace, children, demo = false }: { demo?
       if (response.ok) setVisit(await response.json());
       else if (response.status === 409) setError("The scenario changed. Refresh before reviewing again.");
       else if (response.status === 401) setError("Session expired. Reconnect to start a new simulation.");
-      else if (response.status === 429) setError("Demo limit reached. Try again later or view a recorded run.");
+      else if (response.status === 429) setError("Session limit reached. Try again later or view a recorded run.");
       else setError("The simulator is paused. Recorded runs are available.");
     } catch {
       setError("Unable to confirm the outcome. Reconnect to check the saved state.");

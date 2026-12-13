@@ -9,6 +9,7 @@ import { Shell } from "@/components/shell";
 import { WorkspaceProvider } from "@/components/workspace";
 import { loadWorkspace } from "@/lib/load-workspace";
 import "./globals.css";
+import "./workspace.css";
 
 export const metadata: Metadata = {
   title: "EnterpriseOps",

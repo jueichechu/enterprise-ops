@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import {
-  IconBook, IconChevronRight, IconCircle, IconCircleCheckFilled, IconCircleDot,
-  IconCode, IconFileText, IconLoader2, IconX,
+  IconBook, IconChevronRight, IconCircleCheckFilled, IconZoomCheck,
+  IconCode, IconFileText,
 } from "@tabler/icons-react";
 import { useId, useState, type KeyboardEvent } from "react";
 import type { Evidence } from "@/contracts/investigation";
-import { isRunning, type ScenarioState } from "@/lib/simulation";
+import type { ScenarioState } from "@/lib/simulation";
 import { ReviewAction } from "./approval";
 import { Dialog } from "./dialog";
 import { useWorkspace } from "./workspace";
@@ -23,7 +23,7 @@ function EvidenceLedger({ evidence, inspect }: { evidence: Evidence[]; inspect(i
       <h2 id="evidence-heading">Evidence</h2>
       <div className="evidence-table">
         <div className="evidence-head" aria-hidden="true">
-          <span>Item</span><span>Source</span><span className="evidence-detail">Details</span><span />
+          <span>Record</span><span>Source</span><span className="evidence-detail">Observation</span><span />
         </div>
         {evidence.map(item => {
           const Icon = evidenceIcons[item.detail.kind];
@@ -31,7 +31,7 @@ function EvidenceLedger({ evidence, inspect }: { evidence: Evidence[]; inspect(i
             <button key={item.id} type="button" className="evidence-row"
               aria-label={"Open " + item.title} aria-describedby={item.id + "-source"}
               onClick={() => inspect(item)}>
-              <span className="evidence-item"><Icon size={25} stroke={1.6} aria-hidden="true" />{item.title}</span>
+              <span className="evidence-item"><Icon size={17} stroke={1.6} aria-hidden="true" />{item.title}</span>
               <span id={item.id + "-source"}>{item.source}</span>
               <span className="evidence-detail">{item.summary}</span>
               <IconChevronRight size={19} aria-hidden="true" />
@@ -53,7 +53,7 @@ function EvidenceDetail({ evidence, scenario, dismiss }: { evidence: Evidence; s
         <Icon size={23} aria-hidden="true" /><span>{evidence.source}</span>
         <span className="pill neutral">
           {detail.kind === "deployment" && scenario.fixture.deploymentEvidenceSource === "service"
-            ? "Synthetic service record" : "Example evidence"}
+            ? "Service record" : "Evidence"}
         </span>
       </div>
       <p className="muted">Source record for {customer.name}, linked to this investigation.</p>
@@ -79,7 +79,7 @@ function EvidenceDetail({ evidence, scenario, dismiss }: { evidence: Evidence; s
         <h3>Rollback procedure</h3>
         <ol className="procedure">{detail.steps.map(step => <li key={step}>{step}</li>)}</ol>
       </>}
-      <p className="inline-note">{evidence.notice}</p>
+      <p className="inline-note">{!/\b(synthetic|demo)\b/i.test(evidence.notice) && evidence.notice}</p>
       <div className="dialog-actions">
         <button type="button" className="button secondary" onClick={dismiss}>Back to investigation</button>
       </div>
@@ -117,7 +117,7 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
   return (
     <div className="dialog-body">
       <div className="technical-intro">
-        <span className="pill neutral">Synthetic run</span>
+        <span className="pill neutral">Incident run</span>
         <p className="muted">{run.id} · {customer.name}</p>
       </div>
       <div className="tabs" role="tablist" aria-label="Technical views" onKeyDown={handleArrows}>
@@ -151,7 +151,7 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
             return (
               <button key={item.id} type="button" onClick={() => inspect(item)}>
                 <Icon size={24} aria-hidden="true" />
-                <span><strong>{item.title}</strong><small>{item.source} · Synthetic source record</small></span>
+                <span><strong>{item.title}</strong><small>{item.source}</small></span>
                 <IconChevronRight size={18} aria-hidden="true" />
               </button>
             );
@@ -163,32 +163,6 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
         <button type="button" className="button primary" onClick={dismiss}>Back to investigation</button>
       </div>
     </div>
-  );
-}
-
-function WorkflowProgress({ scenario }: { scenario: ScenarioState }) {
-  const { approval, status } = scenario;
-  const approved = approval?.decision === "approved";
-  const verified = status === "verified";
-  const rejected = status === "rejected";
-  const failed = status === "execution_failed" || status === "verification_failed";
-  const ResultIcon = verified ? IconCircleCheckFilled : isRunning(status) ? IconLoader2 : failed ? IconX : IconCircle;
-  return (
-    <ol className="progress-steps" aria-label="Workflow progress">
-      <li className="progress-line" aria-hidden="true"><span /><span className={verified ? "done" : undefined} /></li>
-      <li className="progress-step complete">
-        <IconCircleCheckFilled size={34} aria-hidden="true" /><span>Investigated</span>
-      </li>
-      <li className={"progress-step " + (approved ? "complete" : "current")} aria-current={status === "awaiting_approval" ? "step" : undefined}>
-        {approved ? <IconCircleCheckFilled size={34} aria-hidden="true" /> : <IconCircleDot size={34} aria-hidden="true" />}
-        <span>{approved ? "Change approved" : rejected ? "Change rejected" : "Awaiting approval"}</span>
-      </li>
-      <li className={"progress-step " + (verified ? "complete" : "pending")} aria-current={isRunning(status) ? "step" : undefined}>
-        <ResultIcon className={isRunning(status) ? "spin" : failed ? "danger-text" : undefined}
-          size={34} aria-hidden="true" />
-        <span>{verified || failed ? statusLabels[status] : rejected ? "Verification skipped" : "Verify recovery"}</span>
-      </li>
-    </ol>
   );
 }
 
@@ -206,10 +180,10 @@ function ChangeAndVerification({ scenario }: { scenario: ScenarioState }) {
         <h2>{heading}</h2>
         <h3>Roll back {proposal.target.service}</h3>
         <VersionChange proposal={proposal} />
-        <p className="environment">Environment: Isolated simulator</p>
+        <p className="environment">Environment <strong>Isolated simulator</strong></p>
+        <p className="environment">{awaiting ? "Required release" : "Current release"} <strong>{awaiting ? proposal.expectedRelease : activeRelease}</strong></p>
         <p className="action-description">{proposal.expectedEffect}</p>
         <div className="action-bottom">
-          <p>{awaiting ? "Requires current release " + proposal.expectedRelease : "Current release is " + activeRelease}</p>
           <ReviewAction resetOnOutcome />
           <p className="approval-hint">
             {awaiting ? "Approval required before execution" : verified ? "Executed in this simulator" :
@@ -252,7 +226,7 @@ function Investigation({ scenario }: { scenario: ScenarioState }) {
         <div className="incident-title-row">
           <h1>{incident.title}</h1>
           <button type="button" className="button secondary technical-button" onClick={() => setDetail({ kind: "technical" })}>
-            Technical details
+            Technical details <IconCode size={16}/>
           </button>
         </div>
         <div className="incident-meta">
@@ -260,16 +234,15 @@ function Investigation({ scenario }: { scenario: ScenarioState }) {
         </div>
         <p className="incident-impact">{incident.impact}</p>
         <section className="finding-section">
-          <h2>Current finding</h2>
+          <h2><IconZoomCheck size={17}/>Current finding</h2>
           <h3>{verified ? "The previous release restored checkout behavior." : incident.finding}</h3>
           <p>{verified ? "The isolated simulator is running " + scenario.activeRelease + ". Recovery checks passed." :
-            scenario.fixture.deploymentEvidenceSource === "unavailable" ? "The sample finding awaits a deployment record." : incident.rationale}</p>
+            scenario.fixture.deploymentEvidenceSource === "unavailable" ? "The finding awaits a deployment record." : incident.rationale}</p>
         </section>
         <EvidenceLedger evidence={evidence} inspect={inspect} />
         {scenario.fixture.deploymentEvidenceSource === "unavailable" && (
-          <p className="inline-note" role="status">Deployment evidence unavailable. The other evidence rows are synthetic examples.</p>
+          <p className="inline-note" role="status">Deployment evidence unavailable.</p>
         )}
-        <WorkflowProgress scenario={scenario} />
         <section className="activity-section">
           <h2>Activity</h2>
           <Activity events={scenario.events} />

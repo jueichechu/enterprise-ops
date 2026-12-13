@@ -2,7 +2,7 @@
 
 Evidence-based incident investigation and enterprise integration readiness, with explicit approval before customer-system changes.
 
-[Open the public demo](https://enterpriseops-demo-309016891239.us-west1.run.app) · No sign-in required. Review a simulated rollback, check data readiness, or open Agent Runs for a recorded recovery and escalation. Each visitor gets an isolated 30-minute session with synthetic data.
+[Open the public demo](https://enterpriseops-demo-309016891239.us-west1.run.app) · No sign-in required. Review a simulated rollback, check data readiness, or open Agent Runs for a recorded recovery and escalation. Sessions are isolated and last 30 minutes. Northstar Commerce and Contoso Retail are fictional customers. All customer records and incidents are synthetic, and approvals affect only the visitor’s simulator.
 
 ## Product
 

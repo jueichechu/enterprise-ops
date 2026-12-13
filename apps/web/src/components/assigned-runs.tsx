@@ -44,7 +44,7 @@ export async function AssignedRuns({ page, searchParams }: { page: AssignmentPag
                   <li key={`${assignment.run_id}/${assignment.action_id}`}>
                     <div>
                       <strong>{assignment.incident_id ?? assignment.service_id}</strong>
-                      <div className="muted">{assignment.tenant_id} · {assignment.environment}
+                      <div className="muted">{assignment.tenant_id}{assignment.environment !== "demo" && ` · ${assignment.environment}`}
                         {assignment.incident_id && ` · ${assignment.service_id}`}
                       </div>
                       {showHistory && <small className="record-id">Run {assignment.run_id.slice(0, 8)}</small>}

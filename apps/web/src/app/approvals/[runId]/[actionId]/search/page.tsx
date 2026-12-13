@@ -37,7 +37,7 @@ export default async function IncidentSearch({ params, searchParams }: {
         : <ol>{result.value.map(hit => <li key={hit.source_ref}>
           <h2>{selected === "answer" && (hit.source_kind === "incident" ? "Past incident · " : "Runbook guidance · ")}{hit.title}</h2><p>{hit.excerpt}</p>
           <details><summary>{hit.source_kind === "incident" ? "Incident record" : "Runbook"} source</summary>
-            <p>{{ synthetic: "Synthetic fixture", bigquery: "BigQuery table", gcs: "Cloud Storage object" }[hit.origin]}
+            <p>{{ synthetic: "Recorded source", bigquery: "BigQuery table", gcs: "Cloud Storage object" }[hit.origin]}
               {hit.source_updated_at && <> · Updated <time dateTime={hit.source_updated_at}>{hit.source_updated_at}</time></>}
             </p>
             <p style={{ overflowWrap: "anywhere" }}>{hit.source_ref}<br />SHA-256 {hit.source_version}</p>

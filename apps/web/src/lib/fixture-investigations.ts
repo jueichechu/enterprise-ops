@@ -45,7 +45,7 @@ function createScenario(definition: ScenarioDefinition): InvestigationFixture {
       sourceRecordId: customerId + "/" + service + "/checkout-errors",
       observedAt: recorded,
       summary: errorPattern,
-      notice: "These records are synthetic. A recovery check follows the simulated rollback.",
+      notice: "A recovery check follows the simulated rollback.",
       detail: { kind: "logs", lines: logLines },
     },
     {

@@ -4,20 +4,21 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  IconAlertTriangle, IconCheckbox, IconDatabase, IconHome, IconMenu2,
-  IconPlayerPlay, IconPlug, IconSettings, IconX,
+  IconAlertTriangle, IconCheckbox, IconDatabase, IconLayoutDashboard, IconMenu2,
+  IconPlayerPlay, IconPlug, IconShieldLock, IconChartBar, IconBuildingStore, IconX,
 } from "@tabler/icons-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { isRunning } from "@/lib/simulation";
 import { useWorkspace } from "./workspace";
 
 const navigation = [
-  { label: "Overview", Icon: IconHome },
+  { label: "Overview", Icon: IconLayoutDashboard, href: "/", group: "Workspace" },
   { label: "Incidents", Icon: IconAlertTriangle, href: "/incidents" },
-  { label: "Data Readiness", Icon: IconDatabase, href: "/readiness" },
-  { label: "Integrations", Icon: IconPlug },
-  { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs" },
   { label: "Approvals", Icon: IconCheckbox, href: "/approvals" },
+  { label: "Data Readiness", Icon: IconDatabase, href: "/readiness", group: "Data" },
+  { label: "Integrations", Icon: IconPlug, href: "/integrations" },
+  { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs", group: "Monitoring" },
+  { label: "Evaluations", Icon: IconChartBar, href: "/evaluations" },
 ];
 
 interface SidebarProps {
@@ -27,6 +28,7 @@ interface SidebarProps {
 }
 
 function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
+  const { scenario } = useWorkspace();
   return (
     <div className="sidebar-content">
       <div className="sidebar-heading">
@@ -41,21 +43,21 @@ function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
         )}
       </div>
       <nav aria-label="Main navigation">
-        {navigation.map(({ label, Icon, href }) => {
-          const content = <><Icon size={25} stroke={1.65} aria-hidden="true" /><span>{label}</span></>;
-          if (!href) return <span key={label} className="nav-item nav-unavailable" aria-disabled="true" title="Planned workspace view">{content}</span>;
-          const active = activePath === href;
-          return (
-            <Link key={label} className={active ? "nav-item active" : "nav-item"} href={href}
-              aria-current={active ? "page" : undefined} onNavigate={onNavigate}>
-              {content}
+        {navigation.map(({ label, Icon, href, group }) => (
+          <Fragment key={href}>
+            {group && <span className="nav-group">{group}</span>}
+            <Link className={activePath === href ? "nav-item active" : "nav-item"} href={href}
+              aria-current={activePath === href ? "page" : undefined} onNavigate={onNavigate}>
+              <Icon size={19} stroke={1.7} aria-hidden="true" />{label}
+              {href === "/approvals" && scenario.status === "awaiting_approval" &&
+                <span className="approval-count">1</span>}
             </Link>
-          );
-        })}
+          </Fragment>
+        ))}
       </nav>
-      <span className="nav-item settings-link nav-unavailable" aria-disabled="true" title="Planned workspace view">
-        <IconSettings size={25} stroke={1.65} aria-hidden="true" /> Settings
-      </span>
+      <div className="session-note"><IconShieldLock size={19} />
+        <div><strong>Isolated session</strong><br />Changes are simulated</div>
+      </div>
     </div>
   );
 }
@@ -66,7 +68,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const reviewingRun = pathname.startsWith("/approvals/");
   const investigatingRun = reviewingRun && pathname.endsWith("/investigation");
   const viewingActivity = reviewingRun && pathname.endsWith("/activity");
-  const activePath = viewingActivity ? "/runs" : investigatingRun || pathname === "/" ? "/incidents" :
+  const activePath = viewingActivity ? "/runs" : investigatingRun || pathname.startsWith("/incidents/") ? "/incidents" :
     reviewingRun ? "/approvals" : pathname;
   const drawer = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLElement>(null);
@@ -122,17 +124,17 @@ export function Shell({ children }: { children: ReactNode }) {
             <IconMenu2 size={23} aria-hidden="true" />
           </button>
           {!reviewingRun && <label className="tenant-select">
-            <span className="sr-only">Customer</span>
-            <select name="customer" value={scenario.fixture.investigation.customer.id}
+            <span className="customer-label"><IconBuildingStore size={18} />Customer</span>
+            <select aria-label="Customer" name="customer" value={scenario.fixture.investigation.customer.id}
               disabled={busy || !!error || isRunning(scenario.status)} onChange={event => selectCustomer(event.target.value)}>
               {workspace.scenarios.map(({ investigation: { customer } }) => (
                 <option key={customer.id} value={customer.id}>{customer.name}</option>
               ))}
             </select>
           </label>}
-          <span className="prototype-label">
-            {demo ? error ? "Offline preview" : busy ? "Connecting" : "Live simulator" : viewingActivity ? "Run activity" : investigatingRun ? "Run investigation" :
-              reviewingRun ? "Run review" : "Sample workspace"} · Synthetic data
+          <span className="prototype-label" role="status">
+            {demo && busy ? "Connecting…" : error ? "Offline" : viewingActivity ? "Run activity" :
+              investigatingRun ? "Run investigation" : reviewingRun ? "Run review" : null}
           </span>
         </header>
         {error && <div className="demo-alert" role="alert">{error}

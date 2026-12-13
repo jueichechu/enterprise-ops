@@ -20,7 +20,7 @@ export function IncidentQueue({ children }: { children?: ReactNode }) {
       <h1 className="page-title">Incidents</h1>
       <p className="page-subtitle">Investigate service issues and follow each decision through to verification.</p>
       {children}
-      {children && <h2>Sample incident</h2>}
+      {children && <h2>Workspace incident</h2>}
       <div className="toolbar">
         <label className="search-input">
           <IconSearch size={20} aria-hidden="true" />
@@ -36,7 +36,7 @@ export function IncidentQueue({ children }: { children?: ReactNode }) {
       {matchesText && matchesStatus ? (
         <div className="incident-list">
           <div className="list-head" aria-hidden="true"><span>Incident</span><span>Service</span><span>Status</span></div>
-          <Link className="incident-list-row" href="/">
+          <Link className="incident-list-row" href="/incidents/investigation">
             <span>
               <span className="record-id">{incident.id}</span>
               <strong>{incident.title}</strong>
@@ -57,7 +57,7 @@ export function IncidentQueue({ children }: { children?: ReactNode }) {
           </button>
         </div>
       )}
-      <p className="subtle-note">Showing the synthetic incident for {customer.name}.</p>
+      <p className="subtle-note">Showing incidents for {customer.name}.</p>
     </div>
   );
 }
@@ -72,7 +72,7 @@ export function RunHistory({ children }: { children?: ReactNode }) {
       <p className="page-subtitle">Follow investigations from evidence through approval and verification.</p>
       {demo && <RecordedRun key={customer.id} resolved={customer.id === "northstar-commerce"} customer={customer.name} />}
       {children}
-      {(children || demo) && <h2>{demo ? "Your simulation" : "Sample run"}</h2>}
+      {(children || demo) && <h2>{demo ? "Your simulation" : "Workspace run"}</h2>}
       <section className="panel run-summary">
         <div className="run-summary-heading">
           <div>
@@ -81,10 +81,10 @@ export function RunHistory({ children }: { children?: ReactNode }) {
           </div>
           <StatusLabel status={scenario.status} live />
         </div>
-        <p className="muted">{demo ? "Deterministic simulator · No model calls" : "Synthetic run · Usage and latency not measured"}</p>
+        <p className="muted">{demo ? "Deterministic simulator · No model calls" : "Incident run · Usage and latency not measured"}</p>
         <Activity events={scenario.events} />
         <div className="inline-actions">
-          <Link className="button secondary" href="/">View investigation</Link>
+          <Link className="button secondary" href="/incidents/investigation">View investigation</Link>
         </div>
       </section>
     </div>
@@ -110,7 +110,7 @@ function RecordedRun({ resolved, customer }: { resolved: boolean; customer: stri
     </button>
     <details className="readiness-check">
       <summary>Technical details</summary>
-      <p>LangGraph specialist · Gemini 3.1 Flash-Lite · Synthetic release evidence</p>
+      <p>LangGraph specialist · Gemini 3.1 Flash-Lite</p>
       <p>Across both recorded incidents, two tool selections used 179 input and 22 output tokens.
         Per-incident timing and cost were not recorded.</p>
       <p>Separate summary benchmark · Dec 13, 2026</p>

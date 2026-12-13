@@ -18,7 +18,7 @@ export default async function RunbookPage({ params }: { params: Promise<{ runId:
     <Link href={`${path}/investigation`}>Run investigation</Link>
     <h1 className="page-title">Incident runbook</h1>
     {book ? <>
-      <p>{book.incident_id} · {book.origin === "synthetic" ? "Synthetic runbook" : "Cloud Storage runbook"}</p>
+      <p>{book.incident_id} · {book.origin === "synthetic" ? "Recorded runbook" : "Cloud Storage runbook"}</p>
       <pre className="runbook-content">{book.evidence.text}</pre>
       <details className="readiness-check">
         <summary>Source evidence</summary>

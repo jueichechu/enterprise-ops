@@ -94,8 +94,8 @@ select {
 .sidebar {
   position: fixed;
   inset: 0 auto 0 0;
-  width: 248px;
-  background: #edf1f7;
+  width: 218px;
+  background: #f2f5fa;
   overflow: auto;
   z-index: 30;
 }
@@ -149,12 +149,9 @@ select {
   font-weight: 600;
 }
 
-.settings-link {
-  margin-top: auto;
-}
 
 .workspace {
-  margin-left: 248px;
+  margin-left: 218px;
 }
 
 .topbar {
@@ -292,7 +289,7 @@ select {
 }
 
 .icon-button:hover {
-  background: #edf1f7;
+  background: #f2f5fa;
 }
 
 .incident-meta {
@@ -424,61 +421,15 @@ select {
   border-bottom: 1px solid var(--line);
 }
 
-.progress-steps {
-  position: relative;
-  display: flex;
-  margin: 46px 0 43px;
-  padding: 0 12px;
-}
 
-.progress-step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  z-index: 1;
-  font-size: 17px;
-}
 
-.progress-step svg {
-  background: #fff;
-  border-radius: 50%;
-}
 
-.progress-step.complete svg,.progress-step.current svg {
-  color: var(--blue);
-}
 
-.progress-step.current span {
-  font-weight: 700;
-}
 
-.progress-step.pending {
-  color: #454d61;
-}
 
-.progress-step.pending svg {
-  color: #b8bfcc;
-}
 
-.progress-line {
-  position: absolute;
-  display: flex;
-  top: 16px;
-  left: 18%;
-  right: 18%;
-}
 
-.progress-line span {
-  flex: 1;
-  border-top: 3px solid #bfc5d0;
-}
 
-.progress-line span:first-child,.progress-line span.done {
-  border-color: var(--blue);
-}
 
 .activity-section h2 {
   font-size: 24px;
@@ -1113,24 +1064,6 @@ select {
   }
 }
 
-.pill.approval-label {
-  position: relative;
-  color: var(--text);
-}
-
-/* Use the existing label padding to position the icon. */
-
-.approval-label > svg {
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block-start: calc(50% - 6px);
-  color: var(--muted);
-}
-
-.incident-meta .approval-label > svg {
-  color: #80500d;
-}
-
 /* Shared navigation content and the native mobile drawer. */
 
 .sidebar-content {
@@ -1156,7 +1089,7 @@ select {
   margin: 0;
   padding: 0;
   border: 0;
-  background: #edf1f7;
+  background: #f2f5fa;
   color: var(--text);
 }
 
@@ -1186,9 +1119,6 @@ body:has(.mobile-drawer[open]) {
   }
   .evidence-section {
     margin-top: 45px;
-  }
-  .progress-steps {
-    margin-top: 58px;
   }
   .activity-section {
     margin-top: 10px;
@@ -1269,9 +1199,6 @@ body:has(.mobile-drawer[open]) {
     font-size: 15px;
     gap: 12px;
   }
-  .progress-step {
-    font-size: 15px;
-  }
   .list-head,.incident-list-row {
     grid-template-columns: minmax(240px,1fr) 120px 150px 18px;
     gap: 12px;
@@ -1307,9 +1234,6 @@ body:has(.mobile-drawer[open]) {
   }
   .evidence-head,.evidence-row {
     font-size: 16px;
-  }
-  .progress-steps {
-    margin: 34px 0;
   }
   .activity-row {
     font-size: 16px;
@@ -1408,24 +1332,6 @@ body:has(.mobile-drawer[open]) {
   }
   .evidence-item svg {
     width: 21px;
-  }
-  .progress-steps {
-    padding: 0;
-    margin: 30px 0;
-  }
-  .progress-step {
-    font-size: 12px;
-    text-align: center;
-    gap: 10px;
-  }
-  .progress-step svg {
-    width: 29px;
-    height: 29px;
-  }
-  .progress-line {
-    top: 14px;
-    left: 17%;
-    right: 17%;
   }
   .activity-row {
     font-size: 14px;
@@ -1535,11 +1441,6 @@ body:has(.mobile-drawer[open]) {
   }
 }
 
-.nav-unavailable,
-.nav-unavailable:hover {
-  color: var(--muted);
-  background: transparent;
-}
 
 .breadcrumb a {
   text-underline-offset: 3px;
@@ -1556,8 +1457,7 @@ body:has(.mobile-drawer[open]) {
   margin-top: 8px;
 }
 
-.activity-list,
-.progress-steps {
+.activity-list {
   list-style: none;
 }
 

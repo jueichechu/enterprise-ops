@@ -34,7 +34,7 @@ export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: bool
     setOpen(false);
   }
 
-  if (!resetOnOutcome && !ready && !busy) return <Link className={className} href="/">View outcome</Link>;
+  if (!resetOnOutcome && !ready && !busy) return <Link className={className} href="/incidents/investigation">View outcome</Link>;
   return (
     <>
       <button type="button" className={className} disabled={busy || evidenceMissing || saving || !!error} onClick={handleAction}>
@@ -49,7 +49,7 @@ export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: bool
             Approval required
           </span>
           <h3 className="dialog-lead">Roll back {proposal.target.service} to {proposal.targetRelease}</h3>
-          <p className="muted">This change runs in {demo ? "your isolated session" : "the browser simulator"} using synthetic data.</p>
+          <p className="muted">This change runs in {demo ? "your isolated session" : "the browser simulator"}.</p>
           <dl className="detail-list">
             <div><dt>Customer</dt><dd>{customer.name}</dd></div>
             <div><dt>Incident</dt><dd>{incident.id}</dd></div>
@@ -106,7 +106,7 @@ function ApprovalSummary() {
           <p className="muted">Current release is {scenario.activeRelease}</p>
           <div className="inline-actions">
             <ReviewAction />
-            <Link className="button secondary" href="/">View investigation</Link>
+            <Link className="button secondary" href="/incidents/investigation">View investigation</Link>
           </div>
         </div>
       </section>

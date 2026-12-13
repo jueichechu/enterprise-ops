@@ -163,7 +163,7 @@ function RunActivity({ view, activity, runId, path }: {
         <Link href="/runs">Agent Runs</Link><span aria-hidden="true">/</span><span>Run activity</span>
       </nav>
       <h1 className="page-title">{incident ? `Run activity for ${incident}` : "Run activity"}</h1>
-      <p className="page-subtitle">{view.tenant_id} · {proposal.service_id} · {view.environment}</p>
+      <p className="page-subtitle">{view.tenant_id} · {proposal.service_id}{view.environment !== "demo" && ` · ${view.environment}`}</p>
       <section className="panel run-summary run-approval-panel" aria-label="Run outcome">
         <div className="run-summary-heading">
           <div>
@@ -207,7 +207,7 @@ function RunInvestigation({ view, evidence, activity, unavailable, releaseEviden
         </nav>
         <header>
           <h1 className="page-title">{incidentId ? `Investigation ${incidentId}` : "Run investigation"}</h1>
-          <p className="muted">{view.tenant_id} · {proposal.service_id} · {view.environment}</p>
+          <p className="muted">{view.tenant_id} · {proposal.service_id}{view.environment !== "demo" && ` · ${view.environment}`}</p>
         </header>
         {notice && <p role="alert">{notice}</p>}
         <ReleaseLedger evidence={releaseEvidence} unavailable={releaseUnavailable} />
@@ -259,7 +259,7 @@ function ReleaseLedger({ evidence, unavailable }: { evidence: DeploymentEvidence
           <summary className="evidence-row">
             <span className="evidence-item"><IconCode size={25} stroke={1.6} aria-hidden="true" />{evidence.title}</span>
             <span>{evidence.source}</span>
-            <span className="evidence-detail">Synthetic release record</span>
+            <span className="evidence-detail">Release record</span>
             <IconChevronRight className="release-ledger-chevron" size={19} aria-hidden="true" />
           </summary>
           <div className="release-ledger-record">
@@ -273,7 +273,7 @@ function ReleaseLedger({ evidence, unavailable }: { evidence: DeploymentEvidence
               </time></dd></div>
               <div><dt>Source record</dt><dd>{evidence.sourceRecordId}</dd></div>
             </dl>
-            <p className="muted">{evidence.notice}</p>
+            <p className="muted">{!/\b(synthetic|demo)\b/i.test(evidence.notice) && evidence.notice}</p>
           </div>
         </details>
       ) : <p className="muted" role="status">The linked release evidence is unavailable. Refresh evidence to try again.</p>}
@@ -368,7 +368,7 @@ function ReviewPanel({ view, path, runId, actionId }: {
       <div>
         <RunStatus view={view} expired={expired} />
         <h2>Roll back {proposal.service_id}</h2>
-        <p className="muted">{view.tenant_id} · {view.environment} · Isolated simulator</p>
+        <p className="muted">{view.tenant_id}{view.environment !== "demo" && ` · ${view.environment}`} · Isolated simulator</p>
         <VersionChange proposal={{ expectedRelease: proposal.expected_release, targetRelease: proposal.rollback_release }} />
         <dl className="detail-list">
           <div><dt>Required revision</dt><dd>{proposal.expected_revision}</dd></div>

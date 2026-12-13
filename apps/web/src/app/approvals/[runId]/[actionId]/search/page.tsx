@@ -21,7 +21,7 @@ export default async function IncidentSearch({ params, searchParams }: {
     <h1 className="page-title">Search incident history</h1>
     {!token ? <p role="status">Open the assigned investigation to start a review session.</p> : <>
       <form method="get">
-        <label htmlFor="source-query">Search synthetic incident records and runbooks</label>
+        <label htmlFor="source-query">Search incident records and runbooks</label>
         <div><input id="source-query" name="q" type="search" maxLength={300} required defaultValue={query} />{" "}
           {vectorEnabled && <label>Match by{" "}
             <select name="method" defaultValue={selected}>
@@ -36,6 +36,9 @@ export default async function IncidentSearch({ params, searchParams }: {
         : <ol>{result.value.map(hit => <li key={hit.source_ref}>
           <h2>{hit.title}</h2><p>{hit.excerpt}</p>
           <details><summary>{hit.source_kind === "incident" ? "Incident record" : "Runbook"} source</summary>
+            <p>{{ synthetic: "Synthetic fixture", bigquery: "BigQuery table", gcs: "Cloud Storage object" }[hit.origin]}
+              {hit.source_updated_at && <> · Updated <time dateTime={hit.source_updated_at}>{hit.source_updated_at}</time></>}
+            </p>
             <p style={{ overflowWrap: "anywhere" }}>{hit.source_ref}<br />SHA-256 {hit.source_version}</p>
           </details>
         </li>)}</ol>)}

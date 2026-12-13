@@ -1,9 +1,9 @@
-"""Lexical retrieval from the synthetic sources assigned to an investigation."""
+"""Retrieve versioned sources assigned to an investigation."""
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from psycopg.types.json import Jsonb
 
 from .approval_api import Credential, _proposal_view, _session, approval_error
@@ -17,7 +17,8 @@ class Citation(BaseModel):
 
 
 class SearchHit(Citation):
-    origin: Literal["synthetic"] = "synthetic"
+    origin: Literal["synthetic", "bigquery", "gcs"] = "synthetic"
+    source_updated_at: AwareDatetime | None = None
     source_kind: Literal["incident", "runbook"]
     title: str
     excerpt: str
@@ -30,7 +31,7 @@ def search(cursor, scope: RunScope, action_id: UUID, query: str) -> list[SearchH
             SELECT to_tsquery('simple', string_agg(quote_literal(term), ' | ')) AS terms
               FROM unnest(tsvector_to_array(to_tsvector('english', %s))) AS term
         )
-        SELECT source_ref, source_kind, source_version, title,
+        SELECT source_ref, source_kind, source_version, origin, source_updated_at, title,
                ts_headline('english', body, query.terms,
                    'StartSel="", StopSel="", MinWords=12, MaxWords=45, MaxFragments=1')
           FROM enterpriseops_workflow.investigation_sources s CROSS JOIN query
@@ -38,29 +39,31 @@ def search(cursor, scope: RunScope, action_id: UUID, query: str) -> list[SearchH
            AND s.terms @@ query.terms
          ORDER BY ts_rank(s.terms, query.terms) DESC, source_ref COLLATE "C"
          LIMIT 5""", (query, *scope.key, action_id)).fetchall()
-    return [SearchHit(source_ref=ref, source_kind=kind, source_version=version, title=title, excerpt=excerpt)
-            for ref, kind, version, title, excerpt in rows]
+    return [SearchHit(source_ref=ref, source_kind=kind, source_version=version, origin=origin, source_updated_at=updated,
+                      title=title, excerpt=excerpt)
+            for ref, kind, version, origin, updated, title, excerpt in rows]
 
 
 def vector_search(cursor, scope, action_id, query, encoder):
     # Materialize the authorized corpus before computing distances; incomplete versions fail closed.
     rows = cursor.execute("""
         WITH scoped AS MATERIALIZED (
-            SELECT s.source_ref, s.source_kind, s.source_version, s.title, left(s.body, 320) AS excerpt, v.embedding
+            SELECT s.source_ref, s.source_kind, s.source_version, s.origin, s.source_updated_at, s.title, left(s.body, 320) AS excerpt, v.embedding
               FROM enterpriseops_workflow.investigation_sources s
               LEFT JOIN (SELECT * FROM enterpriseops_workflow.investigation_vectors WHERE model_id=%s) v
                 USING (tenant_id, environment, run_id, action_id, source_ref, source_version)
              WHERE (s.tenant_id,s.environment,s.run_id,s.action_id)=(%s,%s,%s,%s)
         )
-        SELECT source_ref, source_kind, source_version, title, excerpt,
+        SELECT source_ref, source_kind, source_version, origin, source_updated_at, title, excerpt,
                bool_and(embedding IS NOT NULL) OVER () AS complete
           FROM scoped
          ORDER BY embedding OPERATOR(public.<=>) %s::public.vector, source_ref COLLATE "C"
          LIMIT 5""", (MODEL_ID, *scope.key, action_id, encoder.encode(query))).fetchall()
-    if any(not row[5] for row in rows):
+    if any(not row[7] for row in rows):
         raise approval_error(503, "The vector index is incomplete for this investigation.")
-    return [SearchHit(source_ref=ref, source_kind=kind, source_version=version, title=title, excerpt=excerpt)
-            for ref, kind, version, title, excerpt, _ in rows]
+    return [SearchHit(source_ref=ref, source_kind=kind, source_version=version, origin=origin, source_updated_at=updated,
+                      title=title, excerpt=excerpt)
+            for ref, kind, version, origin, updated, title, excerpt, _ in rows]
 
 
 def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
@@ -71,6 +74,11 @@ def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
                credentials: Credential, response: Response, method: Literal["lexical", "vector", "auto"] = "lexical") -> list[SearchHit]:
         with _session(dsn, run_id, credentials) as (cursor, session):
             _proposal_view(cursor, session, action_id)
+            pending = cursor.execute("""SELECT 1 FROM enterpriseops_workflow.source_refreshes
+                WHERE (tenant_id,environment,run_id,action_id)=(%s,%s,%s,%s) AND completed_at IS NULL""",
+                (*session.scope.key, action_id)).fetchone()
+            if pending:
+                raise approval_error(503, "Source refresh incomplete.")
             if method == "auto":
                 method = "vector" if encoder is not None else "lexical"
             if method == "vector":

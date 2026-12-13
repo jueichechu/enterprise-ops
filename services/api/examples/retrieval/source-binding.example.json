@@ -1,0 +1,8 @@
+{
+  "tenant_id": "northstar-commerce",
+  "environment": "demo",
+  "run_id": "00000000-0000-4000-8000-000000000001",
+  "action_id": "00000000-0000-4000-8000-000000000002",
+  "table": {"projectId": "example-ops-dev", "datasetId": "northstar", "tableId": "incidents"},
+  "runbooks": [{"bucket": "example-northstar-runbooks", "object_name": "checkout.md"}]
+}

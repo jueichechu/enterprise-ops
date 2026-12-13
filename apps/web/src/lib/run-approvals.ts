@@ -269,6 +269,8 @@ export type SavedReadinessReport = z.infer<typeof readinessReport>;
 export function searchInvestigation(runId: string, actionId: string, query: string, token?: string, method: "lexical" | "vector" = "lexical") {
   const path = proposalApiPath(runId, actionId);
   return request(path && path + "/search?" + new URLSearchParams({ q: query, method }), token, z.array(z.object({
+    origin: z.enum(["synthetic", "bigquery", "gcs"]).default("synthetic"),
+    source_updated_at: z.iso.datetime({ offset: true }).nullish(),
     source_ref: z.string(), source_kind: z.enum(["incident", "runbook"]), source_version: z.string(),
     title: z.string(), excerpt: z.string(),
   })).max(5));

@@ -114,6 +114,7 @@ def provision(dsn, reviewer_python=None, *, pending_reviews=None, encoder=None) 
         admin.execute("GRANT SELECT, INSERT ON enterpriseops_workflow.readiness_profiles, enterpriseops_workflow.readiness_reports TO demo_readiness")
         admin.execute("GRANT USAGE ON SCHEMA enterpriseops_workflow TO demo_search_writer")
         admin.execute("GRANT SELECT, INSERT, DELETE ON enterpriseops_workflow.investigation_sources TO demo_search_writer")
+        admin.execute("GRANT SELECT, INSERT, UPDATE ON enterpriseops_workflow.source_refreshes TO demo_search_writer")
         if encoder:
             admin.execute((API / "optional/investigation_vectors.sql").read_text())
             admin.execute("GRANT SELECT ON enterpriseops_workflow.investigation_vectors TO demo_review")

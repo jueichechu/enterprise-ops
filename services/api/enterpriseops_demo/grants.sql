@@ -45,3 +45,4 @@ GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_readiness_assignment(uuid,
 GRANT SELECT ON enterpriseops_workflow.investigation_sources TO demo_review;
 GRANT SELECT, UPDATE (state, evidence_hash, summary, usage, started_at, finished_at, tool_result)
     ON enterpriseops_workflow.evidence_summary_calls TO demo_review;
+GRANT SELECT ON enterpriseops_workflow.source_refreshes TO demo_review;

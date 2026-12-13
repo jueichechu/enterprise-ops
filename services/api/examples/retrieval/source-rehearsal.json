@@ -1,0 +1,95 @@
+{
+  "source": "Live BigQuery and Cloud Storage reads of synthetic data, local PostgreSQL/pgvector",
+  "region": "us-west1",
+  "model": "Xenova/all-MiniLM-L6-v2@751bff37182d3f1213fa05d7196b954e230abad9:int8-mean-l2-v1",
+  "tenants": [
+    {
+      "tenant": "northstar-commerce",
+      "initial": {
+        "incidents": 6,
+        "runbook_chunks": 3,
+        "missing_objects": 0
+      },
+      "after_deletion": {
+        "incidents": 5,
+        "runbook_chunks": 2,
+        "missing_objects": 1
+      },
+      "question": "duplicate payment capture",
+      "incident": "INC-1013",
+      "runbook": "payments.md",
+      "answer": [
+        {
+          "title": "Duplicate payment capture",
+          "excerpt": "Customers saw a second card charge after a checkout retry. The capture worker discarded the original payment idempotency key. Reconciled duplicate captures against processor receipts",
+          "version": "ff8dcb6bcb78da1e62e1cb85f06c756e50cf6d398029945f39c3ff168e67a10c",
+          "origin": "bigquery"
+        },
+        {
+          "title": "Reconcile payment retries",
+          "excerpt": "Reconcile payment retries\n\nFind both processor receipts for a duplicate charge. Compare capture identifiers and the original idempotency key before reconciling settlement",
+          "version": "9297fb0142c31c54476456b486fb66b818956c989aa152040b45ed3f204119e6",
+          "origin": "gcs"
+        }
+      ],
+      "old_citations_after_deletion": 0,
+      "foreign_session_status": 401,
+      "updated_version_verified": true,
+      "freshness": "current",
+      "key_counts": {
+        "rows": 2,
+        "missing": 0,
+        "duplicates": 0
+      },
+      "bytes_processed": 38,
+      "readiness": "ready"
+    },
+    {
+      "tenant": "contoso-retail",
+      "initial": {
+        "incidents": 6,
+        "runbook_chunks": 3,
+        "missing_objects": 0
+      },
+      "after_deletion": {
+        "incidents": 5,
+        "runbook_chunks": 2,
+        "missing_objects": 1
+      },
+      "question": "repeated barcode scan stock movements",
+      "incident": "INC-2007",
+      "runbook": "scanner.md",
+      "answer": [
+        {
+          "title": "Barcode scan duplication",
+          "excerpt": "stock movements appeared for one barcode scan. A handheld terminal resent its batch without its original sequence number. Matched terminal receipts and reconciled duplicate movements",
+          "version": "717b7894417b0dca5ee028c6a5681783dd1272cc8a393b15d28de7c14075e851",
+          "origin": "bigquery"
+        },
+        {
+          "title": "Reconcile repeated stock movements",
+          "excerpt": "Reconcile repeated stock movements\n\nMatch the barcode scan to its terminal sequence number. Compare both stock movements with the handheld batch receipt before adjusting inventory",
+          "version": "130025110aaedab5c2873fedef0758b276b7315c12b49d8871849113d69ef50d",
+          "origin": "gcs"
+        }
+      ],
+      "old_citations_after_deletion": 0,
+      "foreign_session_status": 401,
+      "updated_version_verified": true,
+      "freshness": "stale",
+      "key_counts": {
+        "rows": 3,
+        "missing": 1,
+        "duplicates": 1
+      },
+      "bytes_processed": 48,
+      "readiness": "blocked"
+    }
+  ],
+  "queries": 2,
+  "bucket_removed": true,
+  "dataset_removed": true,
+  "date": "2026-12-12",
+  "maximum_bytes_billed_per_query": 20971520,
+  "method": "Keyword candidates reranked with exact cosine matches"
+}

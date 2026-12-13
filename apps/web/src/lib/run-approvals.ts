@@ -267,14 +267,23 @@ const readinessReport = z.object({
 });
 export type SavedReadinessReport = z.infer<typeof readinessReport>;
 
-export function searchInvestigation(runId: string, actionId: string, query: string, token?: string, method: "lexical" | "vector" = "lexical") {
+const sourceHit = z.object({
+  origin: z.enum(["synthetic", "bigquery", "gcs"]).default("synthetic"),
+  source_updated_at: z.iso.datetime({ offset: true }).nullish(),
+  source_ref: z.string(), source_kind: z.enum(["incident", "runbook"]), source_version: z.string(),
+  title: z.string(), excerpt: z.string(),
+});
+
+export async function searchInvestigation(runId: string, actionId: string, query: string, token?: string,
+                                          method: "lexical" | "vector" | "answer" = "lexical") {
   const path = proposalApiPath(runId, actionId);
-  return request(path && path + "/search?" + new URLSearchParams({ q: query, method }), token, z.array(z.object({
-    origin: z.enum(["synthetic", "bigquery", "gcs"]).default("synthetic"),
-    source_updated_at: z.iso.datetime({ offset: true }).nullish(),
-    source_ref: z.string(), source_kind: z.enum(["incident", "runbook"]), source_version: z.string(),
-    title: z.string(), excerpt: z.string(),
-  })).max(5));
+  if (method === "answer") {
+    const result = await request(path && path + "/search/answer?" + new URLSearchParams({ q: query }), token,
+      z.object({ incident: sourceHit.nullable(), runbook: sourceHit.nullable() }));
+    if (!result.ok) return result;
+    return { ok: true as const, value: [result.value.incident, result.value.runbook].filter(hit => hit !== null) };
+  }
+  return request(path && path + "/search?" + new URLSearchParams({ q: query, method }), token, z.array(sourceHit).max(5));
 }
 
 export function readRunReadiness(runId: string, actionId: string, token?: string) {

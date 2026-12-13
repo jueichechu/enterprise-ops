@@ -58,6 +58,13 @@ class SourceRefreshTest(unittest.TestCase):
                 get.side_effect = [response(table),page(1),page(2),response(table),response(book),response(text)]
                 self.assertEqual(refresh(writer,binding,client,encoder)["incidents"],2)
                 self.assertEqual(get.call_args_list[2].kwargs["params"]["pageToken"],"second")
+                answer = api.get(path+"/answer", params={"q":"backlog"}, headers=headers).json()
+                self.assertEqual(answer["incident"]["origin"], "bigquery")
+                self.assertEqual(answer["runbook"]["origin"], "gcs")
+                self.assertEqual(answer["method"], "hybrid" if encoder else "lexical")
+                empty_answer = api.get(path+"/answer", params={"q":"unrelated"}, headers=headers).json()
+                self.assertIsNone(empty_answer["incident"])
+                self.assertIsNone(empty_answer["runbook"])
                 hits = lookup().json()
                 self.assertEqual({r["origin"] for r in hits},{"bigquery","gcs"})
                 if encoder:
@@ -78,6 +85,7 @@ class SourceRefreshTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     refresh(writer,binding,client,encoder)
                 self.assertEqual(lookup().status_code,503)
+                self.assertEqual(api.get(path+"/answer", params={"q":"backlog"}, headers=headers).status_code, 503)
                 self.assertEqual(api.post(path+"/citations",headers=headers,json=citations).json(),[])
 
                 # A slow earlier snapshot must not overwrite a newer refresh.

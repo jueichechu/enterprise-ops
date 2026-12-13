@@ -210,3 +210,5 @@ To save an assessment, apply the [report](services/api/migrations/0010_readiness
 From an assigned investigation, open **Search incident history** to find synthetic incident records and runbooks. Results include a source reference and content hash. From the API environment in `services/api`, run `python -m enterpriseops_demo.evaluate_search` with PostgreSQL tools on PATH to reproduce the [lexical baseline](services/api/examples/retrieval/lexical-baseline.json) across 16 labeled queries.
 
 Investigation search also supports matching by meaning with a local model and pgvector. See the [setup and measured comparison](services/api/optional/README.md).
+
+Choose **Cited answer** in incident search to see a matching historical incident and runbook with source versions. The [two-tenant rehearsal](services/api/examples/retrieval/source-rehearsal.json) used synthetic data in BigQuery and Cloud Storage with a local PostgreSQL index.

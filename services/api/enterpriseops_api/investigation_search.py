@@ -66,6 +66,39 @@ def vector_search(cursor, scope, action_id, query, encoder):
             for ref, kind, version, origin, updated, title, excerpt, _ in rows]
 
 
+class EvidenceAnswer(BaseModel):
+    incident: SearchHit | None
+    runbook: SearchHit | None
+    method: Literal["lexical", "hybrid"]
+
+
+def cited_answer(cursor, scope, action_id, query, encoder):
+    # Serialize with index publication so evidence from different snapshots cannot be paired.
+    cursor.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))", (str(action_id),))
+    lexical = search(cursor, scope, action_id, query)
+    semantic = vector_search(cursor, scope, action_id, query, encoder) if encoder else []
+    ranks = {hit.source_ref: rank for rank, hit in enumerate(semantic, 1)}
+    candidates = {}
+    for rank, hit in enumerate(lexical, 1):
+        # Require a lexical match. A vector-only nearest neighbor can be unrelated.
+        score = 1 / (60 + rank)
+        if hit.source_ref in ranks:
+            score += 1 / (60 + ranks[hit.source_ref])
+        if hit.source_kind not in candidates or score > candidates[hit.source_kind][0]:
+            candidates[hit.source_kind] = (score, hit)
+    return EvidenceAnswer(incident=candidates["incident"][1] if "incident" in candidates else None,
+                          runbook=candidates["runbook"][1] if "runbook" in candidates else None,
+                          method="hybrid" if encoder else "lexical")
+
+
+def require_snapshot(cursor, scope, action_id):
+    pending = cursor.execute("""SELECT 1 FROM enterpriseops_workflow.source_refreshes
+        WHERE (tenant_id,environment,run_id,action_id)=(%s,%s,%s,%s) AND completed_at IS NULL""",
+        (*scope.key, action_id)).fetchone()
+    if pending:
+        raise approval_error(503, "Source refresh incomplete.")
+
+
 def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
     router = APIRouter()
 
@@ -74,11 +107,7 @@ def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
                credentials: Credential, response: Response, method: Literal["lexical", "vector", "auto"] = "lexical") -> list[SearchHit]:
         with _session(dsn, run_id, credentials) as (cursor, session):
             _proposal_view(cursor, session, action_id)
-            pending = cursor.execute("""SELECT 1 FROM enterpriseops_workflow.source_refreshes
-                WHERE (tenant_id,environment,run_id,action_id)=(%s,%s,%s,%s) AND completed_at IS NULL""",
-                (*session.scope.key, action_id)).fetchone()
-            if pending:
-                raise approval_error(503, "Source refresh incomplete.")
+            require_snapshot(cursor, session.scope, action_id)
             if method == "auto":
                 method = "vector" if encoder is not None else "lexical"
             if method == "vector":
@@ -90,6 +119,16 @@ def create_search_router(dsn: str, encoder: SentenceEncoder | None = None):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Retrieval-Method"] = method
         return hits
+
+    @router.get("/v1/approval-runs/{run_id}/proposals/{action_id}/search/answer")
+    def answer(run_id: UUID, action_id: UUID, q: Annotated[str, Query(min_length=1, max_length=300)],
+               credentials: Credential, response: Response) -> EvidenceAnswer:
+        with _session(dsn, run_id, credentials) as (cursor, session):
+            _proposal_view(cursor, session, action_id)
+            result = cited_answer(cursor, session.scope, action_id, q, encoder)
+            require_snapshot(cursor, session.scope, action_id)
+        response.headers["Cache-Control"] = "no-store"
+        return result
 
     @router.post("/v1/approval-runs/{run_id}/proposals/{action_id}/search/citations")
     def resolve(run_id: UUID, action_id: UUID, citations: Annotated[list[Citation], Field(max_length=5)],

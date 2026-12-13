@@ -34,7 +34,7 @@ def assign(dsn, run, proposal, proposer, group, provider=None):
     return path, {"Authorization": "Bearer " + token}
 
 
-def evaluate(dsn, ledger, cache, *, measurement=None):
+def evaluate(dsn, ledger, cache, *, measurement=None, refresh=True):
     cache.ping()
     provision(dsn)
     seed(ledger)
@@ -54,7 +54,8 @@ def evaluate(dsn, ledger, cache, *, measurement=None):
                 texts = [payload["systemInstruction"]["parts"][0]["text"], payload["contents"][0]["parts"][0]["text"]]
                 size = sum(len(text.encode()) for text in texts)
                 group = uuid4()
-                for phase in ("cold", "repeat", "refresh"):
+                phases = ("cold", "repeat", "refresh") if refresh else ("cold", "repeat")
+                for phase in phases:
                     # The measured workload has one explicit refresh, keeping dispatches at 5+5+3.
                     if measurement and phase == "refresh" and scenario == SCENARIOS[-1]:
                         continue
@@ -75,7 +76,7 @@ def evaluate(dsn, ledger, cache, *, measurement=None):
                     rows.append({"tenant": scenario.tenant, "phase": phase, "facts_preserved": passed,
                                  "reused": bool(receipt["reused_from"]), "input_bytes": size if not receipt["reused_from"] else 0})
                     if measurement:
-                        measurement.record(rows[-1], receipt, facts, started, ended)
+                        measurement.record(rows[-1], receipt, facts, started, ended, name)
         with psycopg.connect(dsn("demo_admin")) as admin:
             attempts, hits, usage = admin.execute("""SELECT count(started_at), count(reused_from), count(usage)
                 FROM enterpriseops_workflow.evidence_summary_calls WHERE provider=%s AND purpose='summary'""",

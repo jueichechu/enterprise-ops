@@ -11,22 +11,32 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 import requests
 
+from .__main__ import SCENARIOS
 from .measure_summaries import MODEL
 
 HOST = "https://api.smith.langchain.com"
 
 
 def encode(report):
+    if report.get("complete") is False:
+        raise ValueError("Incomplete comparisons cannot be exported.")
     model = report["model"]
     if model not in (MODEL, "fixture-v1"):
         raise ValueError("Unexpected model.")
     request = ExportTraceServiceRequest()
     spans = request.resource_spans.add().scope_spans.add().spans
     expected = {}
-    for variant in report["variants"]:
+    variants = report["variants"]
+    if [v["variant"] for v in variants] != ["baseline", "compact", "compact_redis"]:
+        raise ValueError("Expected all comparison variants.")
+    phases = [(row["tenant"], row["phase"]) for row in variants[0]["requests"]]
+    required = [(s.tenant, phase) for s in SCENARIOS for phase in ("cold", "repeat")]
+    if phases not in (required, required[:2] + [(SCENARIOS[0].tenant, "refresh")] + required[2:]):
+        raise ValueError("Unexpected workload.")
+    for variant in variants:
         name = variant["variant"]
-        if name not in ("baseline", "compact", "compact_redis"):
-            raise ValueError("Unknown comparison.")
+        if [(r["tenant"], r["phase"]) for r in variant["requests"]] != phases:
+            raise ValueError("Mismatched comparison groups.")
         for row in variant["requests"]:
             receipt = UUID(row["call_id"])
             inputs, outputs = row["input_tokens"], row["output_tokens"]
@@ -50,8 +60,8 @@ def encode(report):
                 span.attributes.add(key="gen_ai.usage.input_tokens").value.int_value = inputs
                 span.attributes.add(key="gen_ai.usage.output_tokens").value.int_value = outputs
             expected[str(receipt)] = (inputs, outputs)
-    if len(expected) != len(spans) or len(spans) != 15:
-        raise ValueError("Expected 15 distinct receipts.")
+    if len(expected) != len(spans):
+        raise ValueError("Expected distinct receipts.")
     return request.SerializeToString(), expected
 
 

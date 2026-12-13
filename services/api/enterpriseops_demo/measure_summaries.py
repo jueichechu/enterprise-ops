@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import monotonic
 
 import httpx2 as httpx
@@ -24,6 +24,29 @@ RATES = {"date": "2026-12-13", "input_usd_per_million": 0.25, "output_usd_per_mi
 class Budget:
     attempts: int = 0
     deadline: float = field(default_factory=lambda: monotonic() + 3600)
+    failure: str | None = None
+    status: int | None = None
+    output: Path | None = None
+    receipts: list[dict] = field(default_factory=list)
+
+    def checkpoint(self, result=None):
+        if self.output is None:
+            return
+        if result is None:
+            result = {"complete": False, "attempts": self.attempts, "failure": self.failure,
+                      "http_status": self.status, "receipts": self.receipts}
+        with NamedTemporaryFile(mode="w", dir=self.output.parent, delete=False) as tmp:
+            json.dump(result, tmp, indent=2)
+            tmp.write("\n")
+        Path(tmp.name).replace(self.output)
+
+    def reject(self, status, message):
+        self.status = status
+        self.failure = ("billing_or_region" if status == 403 and isinstance(message, str)
+                        and "eligible paid billing account in a supported region" in message
+                        else "provider_http_error")
+        # The API catches ValueError and finalizes the reserved receipt as unavailable.
+        raise ValueError(self.failure)
 
 
 @dataclass(frozen=True)
@@ -41,15 +64,26 @@ class Measurement(SummaryProvider):
                                          headers={"Authorization": "Bearer " + self.bearer,
                                                   "x-goog-user-project": self.target.split("/")[1]}, json=payload)
             if response.status_code != 200:
-                error = response.json().get("error", {})
-                reason = (error.get("details") or [{}])[0].get("reason", "unknown")
-                raise RuntimeError(f"Vertex attempt {self.budget.attempts} HTTP {response.status_code}: {reason}")
+                try:
+                    message = response.json().get("error", {}).get("message")
+                except (ValueError, AttributeError):
+                    message = None
+                self.budget.reject(response.status_code, message)
             body = response.json()
             if body.get("usageMetadata", {}).get("cachedContentTokenCount", 0):
-                raise RuntimeError("Provider cache requires separate pricing.")
+                self.budget.failure = "provider_cache_pricing"
+                raise ValueError(self.budget.failure)
             return body
 
-    def record(self, row, receipt, facts, started, ended):
+    def record(self, row, receipt, facts, started, ended, variant):
+        self.budget.receipts.append({
+            "variant": variant, "phase": row["phase"], "call_id": receipt["call_id"],
+            "state": receipt["state"], "usage": receipt["usage"], "reused_from": receipt["reused_from"],
+        })
+        self.budget.checkpoint()
+        if self.budget.failure:
+            raise RuntimeError(f"Attempt {self.budget.attempts} stopped ({self.budget.failure}).")
+
         text = (receipt["summary"] or "").lower()
         # Fixed lexical rubric for these two synthetic fixtures. Paraphrases may miss.
         terms = ("checkout", "connection", "timeout") if "timeout" in facts["change"] else (
@@ -87,6 +121,24 @@ class Measurement(SummaryProvider):
                 "rates": RATES, "variants": results}
 
 
+def run_comparison(provider, cache, output, *, refresh=True):
+    # Never overwrite an earlier run. Partial results cannot be scored or traced.
+    with output.open("x"):
+        pass
+    budget = provider.budget
+    budget.output = output
+    budget.checkpoint()
+    try:
+        with cache, TemporaryDirectory(dir="/tmp") as tmp, temporary_database(Path(tmp)) as dsn:
+            result = evaluate(dsn, Path(tmp) / "ledger.sqlite3", cache, measurement=provider, refresh=refresh)
+    except Exception:
+        budget.failure = budget.failure or "comparison_interrupted"
+        budget.checkpoint()
+        raise
+    budget.checkpoint({"complete": True, **result})
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -105,7 +157,4 @@ if __name__ == "__main__":
             parser.error("Pipe a short-lived Google access token on stdin.")
         target = f"projects/{args.project}/locations/global/publishers/google/models/{MODEL}"
         provider = Measurement("vertex", target, bearer=token)
-    with args.output.open("x") as output, cache, TemporaryDirectory(dir="/tmp") as tmp:
-        with temporary_database(Path(tmp)) as dsn:
-            result = evaluate(dsn, Path(tmp) / "ledger.sqlite3", cache, measurement=provider)
-        output.write(json.dumps(result, indent=2) + "\n")
+    run_comparison(provider, cache, args.output)

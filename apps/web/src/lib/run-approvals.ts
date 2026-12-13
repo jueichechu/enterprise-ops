@@ -243,8 +243,9 @@ export function approvalCookieOptions(runId: string) {
 }
 
 const readinessReport = z.object({
-  tenant: z.string(), environment: z.string(), source: z.enum(["live", "synthetic"]), observed_at: z.iso.datetime({ offset: true }),
-  table: z.object({ projectId: z.string(), datasetId: z.string(), tableId: z.string() }),
+  tenant: z.string(), environment: z.string(), source: z.enum(["live", "synthetic", "sqlserver"]), observed_at: z.iso.datetime({ offset: true }),
+  table: z.union([z.object({ projectId: z.string(), datasetId: z.string(), tableId: z.string() }),
+    z.object({ database: z.string(), owner: z.string(), name: z.string() })]),
   etag: z.string(), schema_ready: z.boolean(),
   review: z.object({ status: z.enum(["ready", "blocked", "incomplete"]),
     actions: z.array(z.object({ check: z.string(), action: z.string() })),

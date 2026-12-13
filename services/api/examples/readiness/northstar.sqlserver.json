@@ -1,0 +1,14 @@
+{
+  "tenant": "northstar-commerce",
+  "environment": "demo",
+  "table": {
+    "database": "EnterpriseOpsFixture",
+    "owner": "commerce",
+    "name": "orders"
+  },
+  "tenant_column": "tenant_id",
+  "environment_column": "environment",
+  "key_column": "customer_id",
+  "timestamp_column": "event_time",
+  "max_age_minutes": 60
+}

@@ -1,0 +1,14 @@
+{
+  "tenant": "contoso-retail",
+  "environment": "demo",
+  "table": {
+    "database": "EnterpriseOpsFixture",
+    "owner": "retail",
+    "name": "transactions"
+  },
+  "tenant_column": "customer_scope",
+  "environment_column": "stage",
+  "key_column": "account_key",
+  "timestamp_column": "recorded_at",
+  "max_age_minutes": 60
+}

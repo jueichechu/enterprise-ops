@@ -54,7 +54,8 @@ export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport,
       </section>}
       <details className="readiness-check">
         <summary>Source evidence</summary>
-        <p><code>{[report.table.projectId, report.table.datasetId, report.table.tableId].join(".")}</code></p>
+        <p><code>{"database" in report.table ? [report.table.database, report.table.owner, report.table.name].join(".")
+          : [report.table.projectId, report.table.datasetId, report.table.tableId].join(".")}</code></p>
         <p>Metadata version <code>{report.etag}</code> · Assessed <time dateTime={report.observed_at}>{new Date(report.observed_at).toISOString().slice(0, 19).replace("T", " ")}</time> UTC</p>
       </details>
   </>;

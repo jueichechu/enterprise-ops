@@ -18,7 +18,7 @@ export default async function SavedReadiness({ params }: { params: Promise<{ run
       : result.value.length === 0 ? <p>No readiness assessment has been saved for this investigation.</p>
       : result.value.map((report, index) => {
         const content = <>
-        <p>{report.source === "live" ? "Live metadata" : "Synthetic metadata"} · {report.tenant} · {report.environment}</p>
+        <p>{{ live: "Live metadata", synthetic: "Synthetic metadata", sqlserver: "SQL Server assessment" }[report.source]} · {report.tenant} · {report.environment}</p>
         <ReadinessReport report={report} />
         </>;
         return index === 0 ? <section key={index}>{content}</section> : <details key={index} className="readiness-check">

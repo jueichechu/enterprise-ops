@@ -47,3 +47,7 @@ For a configured deployment, apply migration 0016 and its review-service grant, 
 Apply migration 0018 and the updated API grants. Set `ENTERPRISEOPS_COMPACT_SUMMARY=1` to shorten the summary prompt. For reuse, configure `ENTERPRISEOPS_SUMMARY_REDIS_URL` (TLS outside loopback) and assign the same non-null `reuse_group` UUID to eligible summary grants within a run and principal. Rotate the group on permission change or refresh. Revoking the original grant blocks dependent reads. Tool choices never use this cache.
 
 From `services/api`, run `python -m enterpriseops_demo.evaluate_summaries --output results.json` with a disposable Redis instance and PostgreSQL tools. Each tenant submits a cold request, an equivalent proposal, and an explicit refresh. The [local comparison](../api/examples/incidents/summary-reuse.json) counts UTF-8 prompt bytes and synthetic calls. Replays consume no additional usage.
+
+For a 15-request trace comparison, install `optional/requirements-traces.txt` in the API environment. Run `python -m enterpriseops_demo.measure_summaries --fixture --output report.json` with the same local dependencies. Fixture token counts are synthetic. Replacing `--fixture` with `--project PROJECT` and piping a Google access token on stdin allows up to 13 paid Vertex requests. The quality check looks for release numbers and keywords.
+
+To export receipt IDs, timings and usage to LangSmith US, pass a workspace key on stdin to `python -m enterpriseops_demo.summary_traces report.json`. Use `--verify-only` to repeat readback without resending.

@@ -1,5 +1,6 @@
 """Authorize, reserve and account for a single advisory evidence summary."""
 import asyncio
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 from uuid import UUID
@@ -12,8 +13,18 @@ from psycopg.types.json import Jsonb
 from .approval_api import Credential, _proposal_view, _session, approval_error
 from .deployments import ReleaseEvidenceUnavailable, read_bound_release
 from .simulator import Fingerprint
+from .summary_cache import context_key, lookup, remember
 from .summary_provider import parse_response, parse_tool_choice
-from .workflow_intake import scoped_transaction
+from .workflow_intake import RunScope, scoped_transaction
+
+
+@dataclass(frozen=True)
+class SummaryAccess:
+    scope: RunScope
+    facts: dict
+    admitted: bool
+    cache_key: str | None
+    receipt: dict
 
 
 def release_facts(database, scope, proposal):
@@ -32,7 +43,7 @@ def release_facts(database, scope, proposal):
     return evidence, facts, digest
 
 
-def create_summary_router(dsn, database, provider, *, tool_choice=False):
+def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=None):
     router = APIRouter()
     purpose = "tool_choice" if tool_choice else "summary"
     route = "tool-choice" if tool_choice else "evidence-summary"
@@ -44,36 +55,69 @@ def create_summary_router(dsn, database, provider, *, tool_choice=False):
             if view.fingerprint != fingerprint:
                 raise approval_error(409, "The proposal changed.")
             key = (*session.scope.key, action_id, fingerprint, session.principal_id, provider.mode, provider.target)
-            row = cursor.execute("""SELECT call_id,state,evidence_hash,summary,usage
+            row = cursor.execute("""SELECT call_id,state,evidence_hash,summary,usage,reuse_group,context_key,reused_from
                 FROM enterpriseops_workflow.evidence_summary_calls
                 WHERE (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target)
                      =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled AND purpose=%s FOR UPDATE""", (*key, purpose)).fetchone()
             if row is None:
                 raise approval_error(404, "No assigned summary call.")
             evidence, facts, digest = release_facts(database, session.scope, view.proposal)
-            call_id, state, saved_hash, summary, usage = row
+            call_id, state, saved_hash, summary, usage, group, saved_key, reused = row
             if saved_hash and saved_hash != digest:
                 raise approval_error(409, "Release evidence has changed.")
+            cache_key = None
+            if group and not tool_choice:
+                cache_key = context_key(session.scope, session.principal_id, group, evidence, provider, facts)
+            if saved_key and saved_key != cache_key:
+                raise approval_error(409, "Summary context changed.")
             admitted = reserve and state == "ready"
+            candidate = reused
+            if admitted and cache_key and cache is not None:
+                candidate = lookup(cache, cache_key)
+            if candidate and cache_key and candidate != call_id:
+                prior = cursor.execute("""SELECT summary FROM enterpriseops_workflow.evidence_summary_calls
+                    WHERE (tenant_id,environment,run_id,principal_id,reuse_group,context_key,evidence_hash,call_id)
+                        =(%s,%s,%s,%s,%s,%s,%s,%s)
+                    AND enabled AND purpose='summary' AND state='completed' AND reused_from IS NULL
+                    AND summary IS NOT NULL AND provider=%s AND target=%s
+                    AND (%s OR finished_at > clock_timestamp() - interval '5 minutes') FOR SHARE""",
+                    (*session.scope.key, session.principal_id, group, cache_key, digest, candidate,
+                     provider.mode, provider.target, reused is not None)).fetchone()
+                if prior:
+                    summary, = prior
+                    if admitted:
+                        cursor.execute("""UPDATE enterpriseops_workflow.evidence_summary_calls
+                            SET state='completed', evidence_hash=%s, context_key=%s, reused_from=%s,
+                                finished_at=clock_timestamp() WHERE call_id=%s""", (digest, cache_key, candidate, call_id))
+                        state, reused, admitted = "completed", candidate, False
+                elif reused:
+                    raise approval_error(409, "The original summary grant is unavailable.")
             if admitted:
                 cursor.execute("""UPDATE enterpriseops_workflow.evidence_summary_calls
-                    SET state='reserved',evidence_hash=%s,started_at=clock_timestamp() WHERE call_id=%s""", (digest, call_id))
+                    SET state='reserved',evidence_hash=%s,context_key=%s,started_at=clock_timestamp() WHERE call_id=%s""",
+                    (digest, cache_key, call_id))
                 state = "reserved"
-        return session.scope, facts, admitted, {"call_id": str(call_id), "state": state, "provider": provider.mode,
-            "target": provider.target, "evidence_ref": evidence.sourceRecordId, "evidence_hash": digest,
-            ("selected_tool" if tool_choice else "summary"): summary, "usage": usage, "cost": None}
+        receipt = {
+            "call_id": str(call_id), "state": state, "provider": provider.mode, "target": provider.target,
+            "evidence_ref": evidence.sourceRecordId, "evidence_hash": digest,
+            ("selected_tool" if tool_choice else "summary"): summary, "usage": usage, "cost": None,
+        }
+        if not tool_choice:
+            receipt["reused_from"] = str(reused) if reused else None
+        return SummaryAccess(session.scope, facts, admitted, cache_key, receipt)
 
     @router.get(path)
     def read(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        return access(run_id, action_id, fingerprint, credentials)[3]
+        return access(run_id, action_id, fingerprint, credentials).receipt
 
     @router.post(path)
     def generate(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response):
         response.headers["Cache-Control"] = "no-store"
-        scope, facts, admitted, result = access(run_id, action_id, fingerprint, credentials, reserve=True)
-        if not admitted:
-            return result
+        grant = access(run_id, action_id, fingerprint, credentials, reserve=True)
+        if not grant.admitted:
+            return grant.receipt
+        facts = grant.facts
         try:
             body = asyncio.run(provider.choose_tool(facts) if tool_choice else provider.generate(facts))
             parse = parse_tool_choice if tool_choice else parse_response
@@ -82,13 +126,16 @@ def create_summary_router(dsn, database, provider, *, tool_choice=False):
             summary, usage = None, None
         # Account for the attempt even when the review session expires during inference.
         try:
-            with psycopg.connect(dsn, connect_timeout=5) as connection, scoped_transaction(connection, scope):
+            with psycopg.connect(dsn, connect_timeout=5) as connection, scoped_transaction(connection, grant.scope):
                 connection.execute("""UPDATE enterpriseops_workflow.evidence_summary_calls
                     SET state=%s,summary=%s,usage=%s,finished_at=clock_timestamp()
                     WHERE call_id=%s AND state='reserved'""",
-                    ("completed" if summary else "unavailable", summary, Jsonb(usage) if usage else None, result["call_id"]))
+                    ("completed" if summary else "unavailable", summary, Jsonb(usage) if usage else None, grant.receipt["call_id"]))
         except psycopg.Error:
             raise approval_error(503, "Summary accounting is unavailable.") from None
-        return access(run_id, action_id, fingerprint, credentials)[3]
+        final = access(run_id, action_id, fingerprint, credentials).receipt
+        if summary and grant.cache_key and cache is not None:
+            remember(cache, grant.cache_key, UUID(grant.receipt["call_id"]))
+        return final
 
     return router

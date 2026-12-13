@@ -12,6 +12,7 @@ from .incident_delegations import create_delegation_router
 from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
 from .incident_mcp import create_incident_mcp_router
 from .evidence_summary import create_summary_router
+from .summary_cache import configured_cache
 from .summary_provider import SummaryProvider
 from .embeddings import SentenceEncoder
 from .investigation_search import create_search_router
@@ -30,7 +31,7 @@ IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=1
 
 def create_app(
     database: Path, *, encoder: SentenceEncoder | None = None, approval_dsn: str | None = None, identity: IdentityConfig | None = None,
-    summary_provider: SummaryProvider | None = None, runbook_sources: Sources | None = None, runbook_reader: Reader = read_configured_runbook,
+    summary_cache=None, summary_provider: SummaryProvider | None = None, runbook_sources: Sources | None = None, runbook_reader: Reader = read_configured_runbook,
     runbook_origin: Literal["gcs", "synthetic"] = "gcs",
     github_sources: DeploymentSources | None = None, proposal_dsn: str | None = None,
 ) -> FastAPI:
@@ -44,7 +45,7 @@ def create_app(
         app.include_router(create_delegation_router(approval_dsn))
         app.include_router(create_readiness_delegation_router(approval_dsn))
         if summary_provider:
-            app.include_router(create_summary_router(approval_dsn, database, summary_provider))
+            app.include_router(create_summary_router(approval_dsn, database, summary_provider, cache=summary_cache))
             app.include_router(create_summary_router(approval_dsn, database, summary_provider, tool_choice=True))
             app.include_router(create_incident_mcp_router(approval_dsn, database, summary_provider,
                                                          RunbookPolicy(runbook_sources or {}, runbook_reader)))
@@ -85,7 +86,7 @@ def environment_app(runbook_sources: Sources, runbook_reader: Reader = read_conf
                     runbook_origin: Literal["gcs", "synthetic"] = "gcs") -> FastAPI:
     return create_app(
         Path(os.environ.get("ENTERPRISEOPS_EVIDENCE_DB", DEFAULT_DATABASE)),
-        summary_provider=SummaryProvider.configured(),
+        summary_provider=SummaryProvider.configured(), summary_cache=configured_cache(),
         encoder=SentenceEncoder(Path(model_dir)) if (model_dir := os.environ.get("ENTERPRISEOPS_EMBEDDING_DIR")) else None,
         approval_dsn=os.environ.get("ENTERPRISEOPS_APPROVALS_DSN"),
         proposal_dsn=os.environ.get("ENTERPRISEOPS_PROPOSALS_DSN"),

@@ -22,6 +22,7 @@ pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
 PyJWT[crypto]==2.15.1
+redis==8.1.0
 requests==2.34.2
 starlette==1.10.0
 truststore==0.10.5

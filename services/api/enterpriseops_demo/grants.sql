@@ -43,6 +43,6 @@ GRANT SELECT ON enterpriseops_workflow.readiness_profiles TO demo_review;
 GRANT INSERT ON enterpriseops_workflow.readiness_reports TO demo_review;
 GRANT EXECUTE ON FUNCTION enterpriseops_workflow.lock_readiness_assignment(uuid,uuid,uuid) TO demo_review;
 GRANT SELECT ON enterpriseops_workflow.investigation_sources TO demo_review;
-GRANT SELECT, UPDATE (state, evidence_hash, summary, usage, started_at, finished_at, tool_result)
+GRANT SELECT, UPDATE (state, evidence_hash, summary, usage, started_at, finished_at, tool_result, context_key, reused_from)
     ON enterpriseops_workflow.evidence_summary_calls TO demo_review;
 GRANT SELECT ON enterpriseops_workflow.source_refreshes TO demo_review;

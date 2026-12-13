@@ -41,3 +41,9 @@ Only the verified release change and its two versions enter the prompt. The API 
 Add `--fixture-tool-choice` to the supervised `enterpriseops_demo.incident_trace` rehearsal to exercise a successful release check and escalation on a changed runbook. The fixture uses the same MCP route as the Vertex adapter.
 
 For a configured deployment, apply migration 0016 and its review-service grant, set the call row's `purpose` to `tool_choice`, and enable `ENTERPRISEOPS_INCIDENT_TOOL_CHOICE=1` on the specialist. The existing one-call allowance covers either a summary or a tool choice. The model can select only `read_release` or `read_runbook`; the API binds the read to the principal and proposal and records its observation for replay.
+
+### Scoped summary reuse
+
+Apply migration 0018 and the updated API grants. Set `ENTERPRISEOPS_COMPACT_SUMMARY=1` to shorten the summary prompt. For reuse, configure `ENTERPRISEOPS_SUMMARY_REDIS_URL` (TLS outside loopback) and assign the same non-null `reuse_group` UUID to eligible summary grants within a run and principal. Rotate the group on permission change or refresh. Revoking the original grant blocks dependent reads. Tool choices never use this cache.
+
+From `services/api`, run `python -m enterpriseops_demo.evaluate_summaries --output results.json` with a disposable Redis instance and PostgreSQL tools. Each tenant submits a cold request, an equivalent proposal, and an explicit refresh. The [local comparison](../api/examples/incidents/summary-reuse.json) counts UTF-8 prompt bytes and synthetic calls. Replays consume no additional usage.

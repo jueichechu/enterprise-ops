@@ -1,0 +1,157 @@
+{
+  "source": "synthetic provider, local Redis and PostgreSQL",
+  "model_tokens": null,
+  "inference_cost": null,
+  "variants": [
+    {
+      "variant": "baseline",
+      "provider_calls": 6,
+      "cache_hits": 0,
+      "prompt_text_bytes": 1524,
+      "requests": [
+        {
+          "tenant": "northstar-commerce",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 263
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 263
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 263
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 245
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 245
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 245
+        }
+      ]
+    },
+    {
+      "variant": "compact",
+      "provider_calls": 6,
+      "cache_hits": 0,
+      "prompt_text_bytes": 1176,
+      "requests": [
+        {
+          "tenant": "northstar-commerce",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 205
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 205
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 205
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 187
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 187
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 187
+        }
+      ]
+    },
+    {
+      "variant": "compact_redis",
+      "provider_calls": 4,
+      "cache_hits": 2,
+      "prompt_text_bytes": 784,
+      "requests": [
+        {
+          "tenant": "northstar-commerce",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 205
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": true,
+          "input_bytes": 0
+        },
+        {
+          "tenant": "northstar-commerce",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 205
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "cold",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 187
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "repeat",
+          "facts_preserved": true,
+          "reused": true,
+          "input_bytes": 0
+        },
+        {
+          "tenant": "contoso-retail",
+          "phase": "refresh",
+          "facts_preserved": true,
+          "reused": false,
+          "input_bytes": 187
+        }
+      ]
+    }
+  ]
+}

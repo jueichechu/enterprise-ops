@@ -48,3 +48,37 @@ class ComparisonFailure(unittest.TestCase):
                 run_comparison(provider, MagicMock(), output)
             self.assertEqual(len(bodies), 2)
             self.assertEqual(bodies[0], bodies[1])
+
+    def test_gemini_comparison_accounts_for_cache_hits(self):
+        from enterpriseops_demo.measure_summaries import MODEL
+
+        provider = Measurement("gemini", f"models/{MODEL}", bearer="fixture-key")
+        calls = []
+        cache = MagicMock()
+        pointers = {}
+        cache.get.side_effect = pointers.get
+        cache.set.side_effect = lambda k, v, ex: pointers.update({k: v})
+
+        async def post(client, url, **kwargs):
+            self.assertEqual(url, f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent")
+            self.assertEqual(kwargs["headers"], {"x-goog-api-key": "fixture-key"})
+            facts = json.loads(kwargs["json"]["contents"][0]["parts"][0]["text"])
+            calls.append(facts)
+            inputs = 10 if "from" in facts else 20
+            return httpx.Response(200, json={
+                "usageMetadata": {"promptTokenCount": inputs, "candidatesTokenCount": 3,
+                                  "thoughtsTokenCount": 2, "totalTokenCount": inputs + 5},
+                "candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": str(facts)}]}}],
+            })
+
+        with TemporaryDirectory() as tmp, patch.object(httpx.AsyncClient, "post", post), \
+                patch("enterpriseops_demo.measure_summaries.sleep") as pause:
+            output = Path(tmp) / "comparison.json"
+            report = run_comparison(provider, cache, output)
+            self.assertEqual(len(calls), 13)
+            self.assertTrue(pause.called)
+            self.assertNotIn("fixture-key", output.read_text())
+            self.assertEqual(report["provider"], "gemini")
+            self.assertIsNone(report["billed_usd"])
+            self.assertTrue(report["all_lexical_checks_passed"])
+            self.assertEqual([v["estimated_reduction_percent"] for v in report["variants"]], [0, 20, 52])

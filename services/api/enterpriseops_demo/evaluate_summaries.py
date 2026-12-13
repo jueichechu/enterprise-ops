@@ -37,6 +37,14 @@ def assign(dsn, run, proposal, proposer, group, provider=None):
 def evaluate(dsn, ledger, cache, *, measurement=None, refresh=True):
     cache.ping()
     provision(dsn)
+    if measurement and measurement.mode == "gemini":
+        # Only the disposable benchmark database admits the developer API.
+        with psycopg.connect(dsn("demo_admin")) as admin:
+            admin.execute("""ALTER TABLE enterpriseops_workflow.evidence_summary_calls
+                DROP CONSTRAINT evidence_summary_calls_provider_check,
+                ADD CONSTRAINT evidence_summary_calls_provider_check CHECK (
+                    provider IN ('synthetic','vertex') OR
+                    (provider='gemini' AND purpose='summary' AND target='models/gemini-3.1-flash-lite'))""")
     seed(ledger)
     results = []
     for name in ("baseline", "compact", "compact_redis"):
@@ -63,6 +71,8 @@ def evaluate(dsn, ledger, cache, *, measurement=None, refresh=True):
                         group = uuid4()
                     proposal = template.model_copy(update={"action_id": uuid4(), "operation_id": uuid4()})
                     path, headers = assign(dsn, run, proposal, proposer, group, provider)
+                    if measurement:
+                        measurement.pace()
                     started = time_ns()
                     response = client.post(path, headers=headers)
                     ended = time_ns()

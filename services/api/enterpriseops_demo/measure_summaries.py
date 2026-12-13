@@ -1,4 +1,4 @@
-"""One opt-in Vertex comparison against the disposable synthetic release workload."""
+"""One opt-in summary comparison against the disposable synthetic release workload."""
 import argparse
 from dataclasses import dataclass, field
 import json
@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 
 import httpx2 as httpx
 
@@ -24,6 +24,7 @@ RATES = {"date": "2026-12-13", "input_usd_per_million": 0.25, "output_usd_per_mi
 class Budget:
     attempts: int = 0
     deadline: float = field(default_factory=lambda: monotonic() + 3600)
+    next_request: float = 0
     failure: str | None = None
     status: int | None = None
     output: Path | None = None
@@ -54,15 +55,27 @@ class Measurement(SummaryProvider):
     bearer: str = field(repr=False, kw_only=True)
     budget: Budget = field(default_factory=Budget, repr=False, kw_only=True)
 
+    def pace(self):
+        # Keep free-tier pacing out of measured request latency.
+        if self.mode == "gemini" and self.budget.next_request > monotonic():
+            sleep(max(0, self.budget.next_request - monotonic()))
+
     async def request(self, payload):
         if (self.budget.attempts >= 13 or monotonic() >= self.budget.deadline
                 or len(json.dumps(payload).encode()) > 4096 or payload["generationConfig"]["maxOutputTokens"] > 192):
             raise RuntimeError("Experiment limit reached.")
+        if self.mode == "gemini" and self.target == f"models/{MODEL}":
+            url = f"https://generativelanguage.googleapis.com/v1beta/{self.target}:generateContent"
+            headers = {"x-goog-api-key": self.bearer}
+            self.budget.next_request = monotonic() + 13
+        elif self.mode == "vertex":
+            url = f"https://aiplatform.googleapis.com/v1/{self.target}:generateContent"
+            headers = {"Authorization": "Bearer " + self.bearer, "x-goog-user-project": self.target.split("/")[1]}
+        else:
+            raise ValueError("Unknown provider or model.")
         self.budget.attempts += 1
-        async with httpx.AsyncClient(trust_env=False, timeout=30) as client:
-            response = await client.post(f"https://aiplatform.googleapis.com/v1/{self.target}:generateContent",
-                                         headers={"Authorization": "Bearer " + self.bearer,
-                                                  "x-goog-user-project": self.target.split("/")[1]}, json=payload)
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=30) as client:
+            response = await client.post(url, headers=headers, json=payload)
             if response.status_code != 200:
                 try:
                     message = response.json().get("error", {}).get("message")
@@ -108,7 +121,7 @@ class Measurement(SummaryProvider):
 
     def report(self, results):
         if self.mode == "synthetic":
-            return {"source": "synthetic", "model": "fixture-v1", "variants": results}
+            return {"provider": self.mode, "source": "synthetic", "model": "fixture-v1", "variants": results}
         if self.budget.attempts != sum(v["provider_calls"] for v in results):
             raise RuntimeError("Dispatch and usage counts disagree.")
         for variant in results:
@@ -117,8 +130,18 @@ class Measurement(SummaryProvider):
             cost = (inputs * RATES["input_usd_per_million"] + outputs * RATES["output_usd_per_million"]) / 1e6
             variant.update(input_tokens=inputs, output_tokens=outputs, estimated_usd=cost,
                            lexical_passes=sum(r["facts_preserved"] for r in rows))
-        return {"source": "Vertex global, synthetic releases, local PostgreSQL and Redis", "model": MODEL,
-                "rates": RATES, "variants": results}
+        baseline = results[0]["estimated_usd"]
+        if baseline <= 0:
+            raise ValueError("No baseline usage to compare.")
+        for variant in results:
+            variant["estimated_reduction_percent"] = round(100 * (1 - variant["estimated_usd"] / baseline), 2)
+        gemini = self.mode == "gemini"
+        return {"provider": self.mode, "source": "Synthetic releases, local PostgreSQL and Redis",
+                "model": MODEL, "rates": RATES, "billed_usd": None,
+                "price_source": ("https://aistudio.google.com/docs/pricing" if gemini
+                                 else "https://cloud.google.com/model-garden/pricing"),
+                "all_lexical_checks_passed": all(v["lexical_passes"] == len(v["requests"]) for v in results),
+                "variants": results}
 
 
 def run_comparison(provider, cache, output, *, refresh=True):
@@ -143,14 +166,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--project")
+    source.add_argument("--gemini", action="store_true",
+                        help="Use a verified free-tier Gemini API key supplied on stdin.")
     source.add_argument("--fixture", action="store_true")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     cache = configured_cache()
     if not cache or (args.project is not None and not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", args.project)):
-        parser.error("Set a disposable Redis URL and Google Cloud project.")
+        parser.error("Check the disposable Redis URL and project argument.")
     if args.fixture:
         provider = Measurement("synthetic", "fixture-v1", bearer="")
+    elif args.gemini:
+        key = sys.stdin.readline().strip()
+        if not re.fullmatch(r"[A-Za-z0-9._~-]{25,512}", key):
+            parser.error("Supply the Gemini API key on stdin.")
+        provider = Measurement("gemini", f"models/{MODEL}", bearer=key)
     else:
         token = sys.stdin.readline().strip()
         if not token:

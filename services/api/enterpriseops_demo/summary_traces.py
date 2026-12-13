@@ -23,6 +23,9 @@ def encode(report):
     model = report["model"]
     if model not in (MODEL, "fixture-v1"):
         raise ValueError("Unexpected model.")
+    provider = report.get("provider", "synthetic" if model == "fixture-v1" else "vertex")
+    if provider not in ("gemini", "vertex", "synthetic") or (provider == "synthetic") != (model == "fixture-v1"):
+        raise ValueError("Unexpected provider.")
     request = ExportTraceServiceRequest()
     spans = request.resource_spans.add().scope_spans.add().spans
     expected = {}
@@ -51,7 +54,7 @@ def encode(report):
             for key, value in {
                 "langsmith.span.kind": "chain" if hit else "llm",
                 "langsmith.metadata.receipt": str(receipt),
-                "langsmith.metadata.source": "synthetic" if model == "fixture-v1" else "vertex",
+                "langsmith.metadata.source": provider,
                 "langsmith.metadata.variant": name,
                 "gen_ai.request.model": model,
             }.items():
@@ -95,6 +98,8 @@ if __name__ == "__main__":
     report = json.loads(args.report.read_text())
     body, expected = encode(report)
     project = "enterpriseops-summary-" + report["model"]
+    if report.get("provider") == "gemini":
+        project += "-developer"
     with requests.Session() as session:
         session.trust_env = False
         session.max_redirects = 0

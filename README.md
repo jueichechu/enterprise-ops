@@ -212,3 +212,5 @@ From an assigned investigation, open **Search incident history** to find synthet
 Investigation search also supports matching by meaning with a local model and pgvector. See the [setup and measured comparison](services/api/optional/README.md).
 
 Choose **Cited answer** in incident search to see a matching historical incident and runbook with source versions. The [two-tenant rehearsal](services/api/examples/retrieval/source-rehearsal.json) used synthetic data in BigQuery and Cloud Storage with a local PostgreSQL index.
+
+The [frozen local benchmark](services/api/examples/benchmark/README.md) completed 111 of 120 synthetic incident tasks. Across 200 labeled queries, mean Recall@5 was 68.75% for keywords and 95.25% for vector search.

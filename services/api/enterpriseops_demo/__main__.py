@@ -231,7 +231,7 @@ def temporary_contoso_ledger_mismatch(evidence: Path):
                                (original[0], *key))
 
 
-def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demonstrate_evidence_block: bool = False, changed_runbook: bool = False) -> None:
+def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demonstrate_evidence_block: bool = False, changed_runbook: bool = False, runbook_policy=None) -> None:
     for run in runs:
         with scoped_transaction(worker, run.scope):
             queued = worker.execute(
@@ -252,7 +252,7 @@ def run_pending_rollbacks(worker, runs: list[DemoRun], evidence: Path, *, demons
         demonstrate = demonstrate_evidence_block and run.scope.tenant_id == CONTOSO.tenant and version == 1
         with temporary_contoso_ledger_mismatch(evidence) if demonstrate else nullcontext():
             result = process_delivery(worker, run.scope, task_id, evidence,
-                                      rollback_executor=run.executor, rollback_verifier=run.verifier, runbooks=demo_policy(changed_runbook))
+                                      rollback_executor=run.executor, rollback_verifier=run.verifier, runbooks=runbook_policy or demo_policy(changed_runbook))
         if demonstrate and result is not None and result.result.get("reason_code") == "release_evidence_mismatch":
             print("Contoso rollback blocked and its demo ledger restored. Sign in as Contoso Retail proposer to publish a replacement.",
                   flush=True)

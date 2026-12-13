@@ -16,6 +16,10 @@ def fixture_runbook(source: RunbookSource) -> RunbookEvidence:
         "retail.md": "Retail checkout recovery\n\nCheck the retail release ledger and the latest simulator "
                      "health observation before reviewing the proposed release.",
     }[source.object_name]
+    return runbook_evidence(source, content)
+
+
+def runbook_evidence(source, content):
     raw = content.encode()
     version = RunbookVersion(bucket=source.bucket, name=source.object_name, generation="1", metageneration="1",
                              size=str(len(raw)), updated=datetime(2026, 12, 10, tzinfo=timezone.utc),

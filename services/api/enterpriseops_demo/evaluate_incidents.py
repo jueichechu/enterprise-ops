@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+from time import monotonic
 from tempfile import TemporaryDirectory
 from threading import Event
 from uuid import uuid4
@@ -15,23 +16,37 @@ import requests
 from enterpriseops_api.embeddings import MODEL_ID, SentenceEncoder
 from enterpriseops_api.seed import seed
 from enterpriseops_api.simulator import publish_rollback
-from .__main__ import API, SCENARIOS, free_port, provision, provision_scenario, run_pending_rollbacks, serve, temporary_database
+from .__main__ import API, SCENARIOS, Scenario, free_port, provision, provision_scenario, run_pending_rollbacks, serve, temporary_database
 from .incident_graph import initialize, observer_session, session_token, specialist_service, supervisor_service
 from .retrieval import index_sources, sources
+from . import benchmark_data
+from enterpriseops_api.runbook_policy import runbook_reference
+from enterpriseops_api.source_index import replace_sources
 
 
 def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None, fixture_summary=False):
     tenant = label["tenant"]
-    scenario = next(s for s in SCENARIOS if s.tenant == tenant)
+    books = pin = None
+    if "incident" in label:
+        scenario = Scenario(tenant, tenant, label["incident"], label["service"], label["current"], label["previous"])
+        books = benchmark_data.policy()
+        pin = runbook_reference(books.reader(books.sources[tenant, "demo", scenario.incident]))
+    else:
+        scenario = next(s for s in SCENARIOS if s.tenant == tenant)
     with psycopg.connect(dsn("demo_admin")) as admin:
-        run, proposer, proposal = provision_scenario(admin, scenario)
+        run, proposer, proposal = provision_scenario(admin, scenario, runbook_pin=pin)
         if label["case"] == "unhealthy_target":
             admin.execute("UPDATE enterpriseops_workflow.simulator_deployments SET rollback_healthy=false WHERE run_id=%s",
                           (run.scope.run_id,))
     with psycopg.connect(dsn("demo_proposer")) as publisher:
         publish_rollback(publisher, run.scope, proposer, proposal)
     with psycopg.connect(dsn("demo_search_writer")) as writer:
-        index_sources(writer, run, encoder)
+        if books:
+            documents = benchmark_data.dataset()[2][tenant]
+            replace_sources(writer, run.scope, run.action_id, documents, encoder)
+        else:
+            documents = list(sources(tenant))
+            index_sources(writer, run, encoder)
     token = observer_session(run, dsn, supervised=True, fixture_summary=fixture_summary)
     operation_id = uuid4()
     endpoint = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{operation_id}"
@@ -46,6 +61,7 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
         return response.json()
 
     proposal_url = f"{origin}/v1/approval-runs/{run.scope.run_id}/proposals/{run.action_id}"
+    start = monotonic()
     first = trace = advance()
     if first["status"] == "awaiting_review":
         reviewer = session_token(run, dsn, tenant)
@@ -58,9 +74,10 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
         if trace["status"] == "awaiting_worker":
             with psycopg.connect(dsn("demo_worker")) as worker:
                 run_pending_rollbacks(worker, [run], ledger, demonstrate_evidence_block=kind == "release_changed",
-                                      changed_runbook=kind == "runbook_changed")
+                                      changed_runbook=kind == "runbook_changed", runbook_policy=books)
             trace = advance()
     replay = advance()
+    elapsed = round(1000 * (monotonic() - start), 2)
     view = requests.get(proposal_url, headers=headers, timeout=8)
     view.raise_for_status()
     delivery = view.json()["delivery"] or {}
@@ -71,7 +88,7 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
                                   (run.scope.run_id,)).fetchone()
     history = trace.get("history", {})
     citations = history.get("citations", [])
-    known = {ref: version for ref, _, version, _, _ in sources(tenant)}
+    known = {ref: version for ref, _, version, _, _ in documents}
     refs = [c["source_ref"] for c in citations]
     expected_release = scenario.previous_release if label["revision"] == 2 else scenario.current_release
     checks = {
@@ -91,6 +108,8 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
                                         and (call.get("usage") or {}).get("totalTokenCount") == 64
                                         and call == replay.get("evidence_summary"))
     correlation = {"run_id": str(run.scope.run_id), "operation_id": str(operation_id)} if observed_calls is not None else {}
+    if books:
+        correlation.update(incident=scenario.incident, elapsed_ms=elapsed)
     return {**correlation, "tenant": tenant, "case": label["case"], "completed": all(checks.values()), "checks": checks,
             "status": trace["status"], "reason": trace["events"][-1]["reason"], "release": release, "revision": revision,
             "healthy": healthy, "receipts": receipts, "worker_outcome": delivery.get("outcome"), "history": history}

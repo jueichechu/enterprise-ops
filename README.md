@@ -2,7 +2,7 @@
 
 Evidence-based incident investigation and enterprise integration readiness, with explicit approval before customer-system changes.
 
-**Current state** · The web application covers incident investigation, the incident queue, approvals, and run history. The sample workspace uses synthetic deployment records and a browser simulator. A registered Google sign-in client and a local worker verified the approval flow for provisioned review runs. A private Cloud Run worker also processed one authenticated Cloud Tasks delivery and reused the saved result on replay. The integration readiness workflow and persistent cloud deployment are planned.
+[Open the public demo](https://enterpriseops-demo-309016891239.us-west1.run.app) · No sign-in required. Review a simulated rollback, check data readiness, or open Agent Runs for a recorded recovery and escalation. Each visitor gets an isolated 30-minute session with synthetic data.
 
 ## Product
 

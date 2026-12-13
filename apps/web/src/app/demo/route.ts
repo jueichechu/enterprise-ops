@@ -71,7 +71,9 @@ const fail = (status: number) => NextResponse.json({ unavailable: true }, { stat
 export async function POST(req: NextRequest) {
   const url = process.env.ENTERPRISEOPS_DEMO_DATABASE;
   const origin = process.env.ENTERPRISEOPS_WEB_ORIGIN;
+  const instance = process.env.ENTERPRISEOPS_CLOUD_SQL_INSTANCE;
   if (process.env.ENTERPRISEOPS_PUBLIC_DEMO !== "1") return fail(404);
+  if (instance !== undefined && !/^[a-z][a-z0-9-]{4,28}[a-z0-9]:[a-z]+-[a-z0-9]+[0-9]:[a-z][a-z0-9-]{0,96}$/.test(instance)) return fail(503);
   if (!url || !origin || process.env.ENTERPRISEOPS_API_URL || process.env.ENTERPRISEOPS_OIDC_ISSUER) return fail(503);
   if (!origin.startsWith("https://") && !/^http:\/\/(localhost|127\.0\.0\.1):[0-9]+$/.test(origin)) return fail(503);
   if (req.headers.get("origin") !== origin || req.headers.get("content-type") !== "application/json") return fail(403);
@@ -85,7 +87,10 @@ export async function POST(req: NextRequest) {
   const cookie = req.cookies.get(name)?.value;
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   try {
-    pool ??= postgres(url, { max: 4, connect_timeout: 3, idle_timeout: 10,
+    pool ??= postgres(url, {
+      // The Cloud Run integration authenticates and encrypts the upstream connection.
+      path: instance ? `/cloudsql/${instance}/.s.PGSQL.5432` : undefined,
+      max: 4, connect_timeout: 5, idle_timeout: 10,
       connection: { statement_timeout: 3000, lock_timeout: 1000 } });
     return await pool.begin(async sql => {
       // Serialize global admission across replicas. No model or external tool is available here.

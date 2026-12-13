@@ -10,7 +10,7 @@ import { useWorkspace } from "./workspace";
 import { StatusLabel, statusLabels, VersionChange } from "./workflow-ui";
 
 export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: boolean }) {
-  const { scenario, recordDecision, resetScenario } = useWorkspace();
+  const { scenario, recordDecision, resetScenario, demo, busy: saving, error } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const { status, activeRelease } = scenario;
@@ -37,7 +37,7 @@ export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: bool
   if (!resetOnOutcome && !ready && !busy) return <Link className={className} href="/">View outcome</Link>;
   return (
     <>
-      <button type="button" className={className} disabled={busy || evidenceMissing} onClick={handleAction}>
+      <button type="button" className={className} disabled={busy || evidenceMissing || saving || !!error} onClick={handleAction}>
         {busy && <IconLoader2 className="spin" size={18} aria-hidden="true" />}
         {busy ? statusLabels[status] : ready ? "Review rollback" : "Reset scenario"}
       </button>
@@ -49,7 +49,7 @@ export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: bool
             Approval required
           </span>
           <h3 className="dialog-lead">Roll back {proposal.target.service} to {proposal.targetRelease}</h3>
-          <p className="muted">This change runs in the browser simulator using synthetic data.</p>
+          <p className="muted">This change runs in {demo ? "your isolated session" : "the browser simulator"} using synthetic data.</p>
           <dl className="detail-list">
             <div><dt>Customer</dt><dd>{customer.name}</dd></div>
             <div><dt>Incident</dt><dd>{incident.id}</dd></div>

@@ -63,15 +63,16 @@ export function IncidentQueue({ children }: { children?: ReactNode }) {
 }
 
 export function RunHistory({ children }: { children?: ReactNode }) {
-  const { scenario } = useWorkspace();
+  const { scenario, demo } = useWorkspace();
   const { incident, run, customer } = scenario.fixture.investigation;
 
   return (
     <div className="standard-page">
       <h1 className="page-title">Agent Runs</h1>
       <p className="page-subtitle">Follow investigations from evidence through approval and verification.</p>
+      {demo && <RecordedRun key={customer.id} resolved={customer.id === "northstar-commerce"} customer={customer.name} />}
       {children}
-      {children && <h2>Sample run</h2>}
+      {(children || demo) && <h2>{demo ? "Your simulation" : "Sample run"}</h2>}
       <section className="panel run-summary">
         <div className="run-summary-heading">
           <div>
@@ -80,7 +81,7 @@ export function RunHistory({ children }: { children?: ReactNode }) {
           </div>
           <StatusLabel status={scenario.status} live />
         </div>
-        <p className="muted">Synthetic run · Usage and latency not measured</p>
+        <p className="muted">{demo ? "Deterministic simulator · No model calls" : "Synthetic run · Usage and latency not measured"}</p>
         <Activity events={scenario.events} />
         <div className="inline-actions">
           <Link className="button secondary" href="/">View investigation</Link>
@@ -88,4 +89,34 @@ export function RunHistory({ children }: { children?: ReactNode }) {
       </section>
     </div>
   );
+}
+
+// Public projection of the December 12 private rehearsal, revision 4582991.
+function RecordedRun({ resolved, customer }: { resolved: boolean; customer: string }) {
+  const [step, setStep] = useState(0);
+  const steps = [
+    "Vertex AI selected read_release. The specialist checked the assigned deployment through MCP.",
+    resolved ? "The reviewer approved a simulated rollback from v2.8.1 to v2.8.0." :
+      "The assigned runbook was missing or had changed. The workflow stopped before approval.",
+    resolved ? "Recovery checks passed. A restart preserved the verified result." :
+      "The incident was escalated for manual review.",
+  ];
+  return <section className="panel demo-replay" aria-label="Recorded incident">
+    <p className="record-id">Recorded run · Dec 12, 2026 · Private Cloud Run</p>
+    <h2>{customer} · {resolved ? "Verified recovery" : "Safe escalation"}</h2>
+    <ol aria-live="polite">{steps.slice(0, step + 1).map(text => <li key={text}>{text}</li>)}</ol>
+    <button type="button" className="button secondary" onClick={() => setStep((step + 1) % steps.length)}>
+      {step === 2 ? "Replay from start" : "Next step"}
+    </button>
+    <details className="readiness-check">
+      <summary>Technical details</summary>
+      <p>LangGraph specialist · Gemini 3.1 Flash-Lite · Synthetic release evidence</p>
+      <p>Across both recorded incidents, two tool selections used 179 input and 22 output tokens.
+        Per-incident timing and cost were not recorded.</p>
+      <p>Separate summary benchmark · Dec 13, 2026</p>
+      <p>Five requests used 482 tokens at baseline and 261 with compact prompts and two Redis hits.
+        Estimated inference cost fell from $0.00032425 to $0.00019650.
+        Median request time rose from 831 ms to 978 ms.</p>
+    </details>
+  </section>;
 }

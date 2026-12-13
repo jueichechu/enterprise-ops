@@ -61,7 +61,7 @@ function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { workspace, scenario, selectCustomer } = useWorkspace();
+  const { workspace, scenario, selectCustomer, demo, busy, error, reconnect } = useWorkspace();
   const pathname = usePathname();
   const reviewingRun = pathname.startsWith("/approvals/");
   const investigatingRun = reviewingRun && pathname.endsWith("/investigation");
@@ -124,17 +124,21 @@ export function Shell({ children }: { children: ReactNode }) {
           {!reviewingRun && <label className="tenant-select">
             <span className="sr-only">Customer</span>
             <select name="customer" value={scenario.fixture.investigation.customer.id}
-              disabled={isRunning(scenario.status)} onChange={event => selectCustomer(event.target.value)}>
+              disabled={busy || !!error || isRunning(scenario.status)} onChange={event => selectCustomer(event.target.value)}>
               {workspace.scenarios.map(({ investigation: { customer } }) => (
                 <option key={customer.id} value={customer.id}>{customer.name}</option>
               ))}
             </select>
           </label>}
           <span className="prototype-label">
-            {viewingActivity ? "Run activity" : investigatingRun ? "Run investigation" :
+            {demo ? error ? "Offline preview" : busy ? "Connecting" : "Live simulator" : viewingActivity ? "Run activity" : investigatingRun ? "Run investigation" :
               reviewingRun ? "Run review" : "Sample workspace"} · Synthetic data
           </span>
         </header>
+        {error && <div className="demo-alert" role="alert">{error}
+          <button className="button secondary" onClick={reconnect}>Reconnect</button>
+          <Link href="/runs">Recorded runs</Link>
+        </div>}
         <main id="main-content" ref={content} tabIndex={-1}>{children}</main>
       </div>
     </div>

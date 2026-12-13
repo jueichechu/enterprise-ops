@@ -1606,3 +1606,17 @@ body:has(.mobile-drawer[open]) {
 .readiness-check { border-bottom: 1px solid #dbe0e8; padding: 0.85rem 0; overflow-wrap: anywhere; }
 .readiness-check summary { cursor: pointer; font-weight: 600; }
 .runbook-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; }
+
+.demo-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 24px;
+  background: #fff4dc;
+  color: #623e00;
+}
+.demo-replay { margin-bottom: 28px; }
+.demo-replay ol { padding-left: 22px; line-height: 1.6; }
+.demo-replay li + li { margin-top: 8px; }
+.demo-replay details { margin-top: 20px; }

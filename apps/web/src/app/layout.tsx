@@ -18,11 +18,15 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   await connection();
+  const demo = process.env.ENTERPRISEOPS_PUBLIC_DEMO === "1";
+  if (demo && (process.env.ENTERPRISEOPS_API_URL || process.env.ENTERPRISEOPS_OIDC_ISSUER)) {
+    throw new Error("Isolate the public simulator from private services.");
+  }
   const workspace = await loadWorkspace();
   return (
     <html lang="en">
       <body>
-        <WorkspaceProvider workspace={workspace}>
+        <WorkspaceProvider workspace={workspace} demo={demo}>
           <Shell>{children}</Shell>
         </WorkspaceProvider>
       </body>

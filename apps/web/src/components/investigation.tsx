@@ -94,6 +94,7 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
   inspect(evidence: Evidence): void;
   dismiss(): void;
 }) {
+  const { demo } = useWorkspace();
   const [tab, setTab] = useState<(typeof technicalViews)[number]>("Timeline");
   const prefix = useId();
   const { customer, incident, run, evidence, schemaVersion } = scenario.fixture.investigation;
@@ -141,7 +142,7 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
           activeRelease: scenario.activeRelease,
           approval: scenario.approval,
         }, null, 2)}</pre>
-        <p className="muted">Usage and latency · Not measured</p>
+        <p className="muted">{demo ? "Server simulation · 0 model tokens · $0 inference" : "Usage and latency · Not measured"}</p>
       </div>
       <div id={prefix + "-panel-Sources"} role="tabpanel" aria-labelledby={prefix + "-tab-Sources"} hidden={tab !== "Sources"}>
         <div className="technical-sources">

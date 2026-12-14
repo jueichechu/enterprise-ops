@@ -36,11 +36,15 @@ The optional Vertex adapter runs in the API. Set `ENTERPRISEOPS_SUMMARY_PROVIDER
 
 Only the verified release change and its two versions enter the prompt. The API reserves the call before sending it. A lost response or interrupted reservation consumes that allowance; retries read its state. Set the row's `enabled` flag to false to revoke access while retaining usage.
 
-### Model-selected evidence read
+### Bounded ReAct investigation
 
-Add `--fixture-tool-choice` to the supervised `enterpriseops_demo.incident_trace` rehearsal to exercise a successful release check and escalation on a changed runbook. The fixture uses the same MCP route as the Vertex adapter.
+Apply migration 0019 before upgrading the API. Existing tool grants still allow one read. With `ENTERPRISEOPS_INCIDENT_TOOL_CHOICE=1`, provision a `tool_choice` row per decision, numbered from 1 with the same `decision_limit` (up to 5) and identical scope. The private rehearsal initializer accepts `decision_limit` and defaults to 1.
 
-For a configured deployment, apply migration 0016 and its review-service grant, set the call row's `purpose` to `tool_choice`, and enable `ENTERPRISEOPS_INCIDENT_TOOL_CHOICE=1` on the specialist. The existing one-call allowance covers either a summary or a tool choice. The model can select only `read_release` or `read_runbook`; the API binds the read to the principal and proposal and records its observation for replay.
+Each LangGraph turn selects an unused release, history or runbook read, requests human review after both mandatory checks, or escalates. Only the API supplies verified observations and citation counts to the next decision. Admissions stop after 40 seconds or when the 8,192-token allowance lacks room for another bounded request. Replay reuses reserved calls. No model action approves a rollback.
+
+Use `--fixture-tool-choice` with `enterpriseops_demo.incident_trace` for a four-decision local rehearsal and changed-runbook escalation. The `react` benchmark suite uses the same deterministic provider.
+
+The graph checkpoints changed fields and retains decision IDs and evidence pins. It restores provider usage from authorized API receipts on delivery. Set `ENTERPRISEOPS_PRUNE_STATE=0` to reproduce the full-state workflow.
 
 ### Scoped summary reuse
 

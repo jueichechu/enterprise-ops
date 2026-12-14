@@ -1,6 +1,7 @@
 """Advance a checkpointed incident review from the current authorized business state."""
 import argparse
 from datetime import datetime, timezone
+from functools import wraps
 from hashlib import sha256
 import json
 import os
@@ -67,6 +68,14 @@ def retrieve_history(client, path, change):
                 "citations": [{"source_ref": hit["source_ref"], "source_version": hit["source_version"]} for hit in hits]}
 
 
+def changed_fields(node):
+    """LangGraph retains omitted channels. Rewriting them creates redundant checkpoint versions."""
+    @wraps(node)
+    def update(state):
+        return {key: value for key, value in node(state).items() if key not in state or state[key] != value}
+    return update
+
+
 def decision_trace(client, path, fingerprint, result):
     """Restore display fields from the same scoped receipt reads required for authorization."""
     decisions = result.get("decisions")
@@ -86,6 +95,7 @@ def decision_trace(client, path, fingerprint, result):
 
 
 def incident_graph(client, path, fingerprint, saver):
+    prune = os.getenv("ENTERPRISEOPS_PRUNE_STATE", "1") != "0"
 
     def observe(state):
         view = client.get(path).raise_for_status().json()
@@ -144,8 +154,11 @@ def incident_graph(client, path, fingerprint, saver):
             active.set_attribute("incident.call_id", action["call_id"])
         if "history" in action:
             state = dict(state, history=action.pop("history"))
+        if prune:
+            # Keep evidence pins, verification outcomes and IDs for resume. Usage stays in the API ledger.
+            action = {k: v for k, v in action.items() if k not in ("provider", "usage", "step")}
         state = dict(state, decisions=[*steps, action])
-        if not steps:
+        if not prune and not steps:
             state["tool_observation"] = action  # Retain the original trace field.
         if action.get("reason"):
             return event(state, "escalated", action["reason"])
@@ -193,7 +206,7 @@ def incident_graph(client, path, fingerprint, saver):
 
     graph = StateGraph(IncidentState)
     for node in (observe, decide, collect_evidence):
-        graph.add_node(node.__name__, node)
+        graph.add_node(node.__name__, changed_fields(node) if prune else node)
     graph.add_node("await_change", await_change)
     graph.add_edge(START, "observe")
     def next_node(state):

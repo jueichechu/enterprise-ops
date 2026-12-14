@@ -37,18 +37,18 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="EnterpriseOps evidence service", version="1.0.0")
     if approval_dsn:
+        runbooks = RunbookPolicy(runbook_sources or {}, runbook_reader)
         app.include_router(create_approval_router(
             approval_dsn, github_sources, evidence_database=database, proposal_dsn=proposal_dsn,
-            runbooks=RunbookPolicy(runbook_sources or {}, runbook_reader),
+            runbooks=runbooks,
         ))
         app.include_router(create_runbook_router(approval_dsn, runbook_sources or {}, runbook_reader, runbook_origin))
         app.include_router(create_delegation_router(approval_dsn))
         app.include_router(create_readiness_delegation_router(approval_dsn))
         if summary_provider:
             app.include_router(create_summary_router(approval_dsn, database, summary_provider, cache=summary_cache))
-            app.include_router(create_summary_router(approval_dsn, database, summary_provider, tool_choice=True))
-            app.include_router(create_incident_mcp_router(approval_dsn, database, summary_provider,
-                                                         RunbookPolicy(runbook_sources or {}, runbook_reader)))
+            app.include_router(create_summary_router(approval_dsn, database, summary_provider, tool_choice=True, runbooks=runbooks))
+            app.include_router(create_incident_mcp_router(approval_dsn, database, summary_provider, runbooks, encoder))
         app.include_router(create_search_router(approval_dsn, encoder))
         app.include_router(create_readiness_router(approval_dsn))
         app.include_router(create_run_deployment_router(approval_dsn, github_sources or {}))

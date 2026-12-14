@@ -11,10 +11,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .approval_api import Credential, _proposal_view, _session, approval_error
+from .decision_policy import DecisionStep, MAX_TOKENS, decision_context
 from .deployments import ReleaseEvidenceUnavailable, read_bound_release
 from .simulator import Fingerprint
 from .summary_cache import context_key, lookup, remember
-from .summary_provider import parse_response, parse_tool_choice
+from .summary_provider import READ_TOOLS, available_choices, parse_response, parse_tool_choice
 from .workflow_intake import RunScope, scoped_transaction
 
 
@@ -25,6 +26,8 @@ class SummaryAccess:
     admitted: bool
     cache_key: str | None
     receipt: dict
+    observations: list | None
+    tokens: int
 
 
 def release_facts(database, scope, proposal):
@@ -43,26 +46,26 @@ def release_facts(database, scope, proposal):
     return evidence, facts, digest
 
 
-def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=None):
+def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=None, runbooks=None):
     router = APIRouter()
     purpose = "tool_choice" if tool_choice else "summary"
     route = "tool-choice" if tool_choice else "evidence-summary"
     path = "/v1/approval-runs/{run_id}/proposals/{action_id}/" + route + "/{fingerprint}"
 
-    def access(run_id, action_id, fingerprint, credentials, reserve=False):
+    def access(run_id, action_id, fingerprint, credentials, step, reserve=False):
         with _session(dsn, run_id, credentials) as (cursor, session):
             view = _proposal_view(cursor, session, action_id)
             if view.fingerprint != fingerprint:
                 raise approval_error(409, "The proposal changed.")
             key = (*session.scope.key, action_id, fingerprint, session.principal_id, provider.mode, provider.target)
-            row = cursor.execute("""SELECT call_id,state,evidence_hash,summary,usage,reuse_group,context_key,reused_from
+            row = cursor.execute("""SELECT call_id,state,evidence_hash,summary,usage,reuse_group,context_key,reused_from,decision_limit,started_at
                 FROM enterpriseops_workflow.evidence_summary_calls
                 WHERE (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target)
-                     =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled AND purpose=%s FOR UPDATE""", (*key, purpose)).fetchone()
+                     =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled AND purpose=%s AND decision_step=%s FOR UPDATE""", (*key, purpose, step)).fetchone()
             if row is None:
                 raise approval_error(404, "No assigned summary call.")
             evidence, facts, digest = release_facts(database, session.scope, view.proposal)
-            call_id, state, saved_hash, summary, usage, group, saved_key, reused = row
+            call_id, state, saved_hash, summary, usage, group, saved_key, reused, limit, started_at = row
             if saved_hash and saved_hash != digest:
                 raise approval_error(409, "Release evidence has changed.")
             cache_key = None
@@ -71,6 +74,11 @@ def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=N
             if saved_key and saved_key != cache_key:
                 raise approval_error(409, "Summary context changed.")
             admitted = reserve and state == "ready"
+            observations, tokens = None, 0
+            if tool_choice and limit > 1:
+                observations, tokens = decision_context(cursor, session, view, provider, digest, step, limit,
+                                                        runbooks, continuing=admitted or (reserve and state == "reserved"),
+                                                        started_at=started_at)
             candidate = reused
             if admitted and cache_key and cache is not None:
                 candidate = lookup(cache, cache_key)
@@ -102,26 +110,43 @@ def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=N
             "evidence_ref": evidence.sourceRecordId, "evidence_hash": digest,
             ("selected_tool" if tool_choice else "summary"): summary, "usage": usage, "cost": None,
         }
-        if not tool_choice:
+        if tool_choice:
+            receipt.update(step=step, decision_limit=limit)
+        else:
             receipt["reused_from"] = str(reused) if reused else None
-        return SummaryAccess(session.scope, facts, admitted, cache_key, receipt)
+        return SummaryAccess(session.scope, facts, admitted, cache_key, receipt, observations, tokens)
 
     @router.get(path)
-    def read(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response):
+    def read(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response,
+             step: DecisionStep = 1):
         response.headers["Cache-Control"] = "no-store"
-        return access(run_id, action_id, fingerprint, credentials).receipt
+        return access(run_id, action_id, fingerprint, credentials, step).receipt
 
     @router.post(path)
-    def generate(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response):
+    def generate(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, credentials: Credential, response: Response,
+                 step: DecisionStep = 1):
         response.headers["Cache-Control"] = "no-store"
-        grant = access(run_id, action_id, fingerprint, credentials, reserve=True)
+        grant = access(run_id, action_id, fingerprint, credentials, step, reserve=True)
         if not grant.admitted:
             return grant.receipt
         facts = grant.facts
         try:
-            body = asyncio.run(provider.choose_tool(facts) if tool_choice else provider.generate(facts))
-            parse = parse_tool_choice if tool_choice else parse_response
-            summary, usage = parse(body) if isinstance(body, dict) else (None, None)
+            if tool_choice:
+                last = step == grant.receipt["decision_limit"]
+                if grant.observations is None:
+                    allowed = READ_TOOLS
+                    body = asyncio.run(provider.choose_tool(facts))
+                else:
+                    allowed = available_choices(grant.observations, last)
+                    body = asyncio.run(provider.choose_tool(facts, observations=grant.observations, last_step=last))
+                summary, usage = parse_tool_choice(body, allowed) if isinstance(body, dict) else (None, None)
+                if grant.observations is not None:
+                    total = (usage or {}).get("totalTokenCount", 0)
+                    if not total or grant.tokens + total > MAX_TOKENS:
+                        summary = None
+            else:
+                body = asyncio.run(provider.generate(facts))
+                summary, usage = parse_response(body) if isinstance(body, dict) else (None, None)
         except (httpx.HTTPError, TimeoutError, ValueError, KeyError, RecursionError):
             summary, usage = None, None
         # Account for the attempt even when the review session expires during inference.
@@ -133,7 +158,7 @@ def create_summary_router(dsn, database, provider, *, tool_choice=False, cache=N
                     ("completed" if summary else "unavailable", summary, Jsonb(usage) if usage else None, grant.receipt["call_id"]))
         except psycopg.Error:
             raise approval_error(503, "Summary accounting is unavailable.") from None
-        final = access(run_id, action_id, fingerprint, credentials).receipt
+        final = access(run_id, action_id, fingerprint, credentials, step).receipt
         if summary and grant.cache_key and cache is not None:
             remember(cache, grant.cache_key, UUID(grant.receipt["call_id"]))
         return final

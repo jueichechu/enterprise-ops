@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, Request, Response
 from psycopg.types.json import Jsonb
 
 from .approval_api import Credential, _proposal_view, _session, approval_error
+from .decision_policy import DecisionStep, decision_context, validate_citations
+from .investigation_search import require_snapshot, search, vector_search
 from .evidence_summary import release_facts
 from .runbook_policy import RunbookBlocked
 from .simulator import Fingerprint
-from .summary_provider import READ_TOOLS
+from .summary_provider import INVESTIGATION_TOOLS
 
 VERSION = "2025-11-25"
 
@@ -30,12 +32,12 @@ async def envelope(request: Request):
     return message
 
 
-def create_incident_mcp_router(dsn, database, provider, runbooks):
+def create_incident_mcp_router(dsn, database, provider, runbooks, encoder=None):
     router = APIRouter()
 
     @router.post("/v1/approval-runs/{run_id}/proposals/{action_id}/mcp/{fingerprint}")
     def rpc(run_id: UUID, action_id: UUID, fingerprint: Fingerprint, message: Annotated[dict, Depends(envelope)], credentials: Credential,
-            request: Request, response: Response):
+            request: Request, response: Response, step: DecisionStep = 1):
         if "origin" in request.headers:
             raise approval_error(403, "Server-to-server transport required.")
         method, req_id = message.get("method"), message.get("id")
@@ -49,12 +51,15 @@ def create_incident_mcp_router(dsn, database, provider, runbooks):
             view = _proposal_view(cursor, session, action_id)
             if fingerprint != view.fingerprint:
                 raise approval_error(409, "The proposal changed.")
-            row = cursor.execute("""SELECT summary,evidence_hash,call_id,tool_result FROM enterpriseops_workflow.evidence_summary_calls
+            row = cursor.execute("""SELECT summary,evidence_hash,call_id,tool_result,decision_limit,started_at FROM enterpriseops_workflow.evidence_summary_calls
                 WHERE (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target)
-                  =(%s,%s,%s,%s,%s,%s,%s,%s) AND enabled AND state='completed' AND purpose='tool_choice' FOR UPDATE""",
-                (*session.scope.key, action_id, fingerprint, session.principal_id, provider.mode, provider.target)).fetchone()
-            if not row or row[0] not in READ_TOOLS:
+                  =(%s,%s,%s,%s,%s,%s,%s,%s) AND decision_step=%s AND enabled AND state='completed' AND purpose='tool_choice' FOR UPDATE""",
+                (*session.scope.key, action_id, fingerprint, session.principal_id, provider.mode, provider.target, step)).fetchone()
+            if not row or row[0] not in INVESTIGATION_TOOLS:
                 raise approval_error(404, "No assigned tool read.")
+            if row[4] > 1:
+                decision_context(cursor, session, view, provider, row[1], step, row[4], runbooks,
+                                 continuing=method == "tools/call" and row[3] is None, started_at=row[5])
             if method == "notifications/initialized" and "id" not in message:
                 return Response(status_code=202, headers={"Cache-Control": "no-store"})
             if type(req_id) not in (str, int):
@@ -63,26 +68,38 @@ def create_incident_mcp_router(dsn, database, provider, runbooks):
                 result = {"protocolVersion": VERSION, "capabilities": {"tools": {}},
                           "serverInfo": {"name": "enterpriseops-incident", "version": "1"}}
             elif method == "tools/list":
-                result = {"tools": [{"name": row[0], "description": READ_TOOLS[row[0]],
+                result = {"tools": [{"name": row[0], "description": INVESTIGATION_TOOLS[row[0]],
                                      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}]}
             elif method == "tools/call":
                 if params.get("name") != row[0] or params.get("arguments", {}) != {}:
                     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid assigned tool or arguments."}}
-                record, _, digest = release_facts(database, session.scope, view.proposal)
+                record, facts, digest = release_facts(database, session.scope, view.proposal)
                 if row[1] != digest:
                     raise approval_error(409, "The selected evidence changed.")
                 observation = row[3]
+                if observation is not None and row[0] == "read_history":
+                    validate_citations(cursor, session.scope, action_id, observation["citations"])
                 if observation is None:
-                    try:
-                        if row[0] == "read_release":
-                            ref = record.sourceRecordId
-                        else:
-                            refs = view.proposal.evidence_refs
-                            runbooks.verify(session.scope, refs)
-                            ref = next((r for r in refs if r.startswith("runbook-sha256/")), None)
-                    except RunbookBlocked:
-                        ref = None
-                    observation = {"verified": bool(ref), "reference": ref, "fingerprint": fingerprint}
+                    refs = view.proposal.evidence_refs
+                    if row[0] == "read_history":
+                        require_snapshot(cursor, session.scope, action_id)
+                        query = facts["change"][:300]
+                        hits = (vector_search(cursor, session.scope, action_id, query, encoder) if encoder
+                                else search(cursor, session.scope, action_id, query))
+                        citations = [{"source_ref": h.source_ref, "source_version": h.source_version}
+                                     for h in hits]
+                        observation = {"verified": True, "fingerprint": fingerprint, "citations": citations,
+                                       "method": "vector" if encoder else "lexical"}
+                    else:
+                        try:
+                            if row[0] == "read_release":
+                                ref = record.sourceRecordId
+                            else:
+                                runbooks.verify(session.scope, refs)
+                                ref = next((r for r in refs if r.startswith("runbook-sha256/")), None)
+                        except RunbookBlocked:
+                            ref = None
+                        observation = {"verified": bool(ref and ref in refs), "reference": ref, "fingerprint": fingerprint}
                     cursor.execute("UPDATE enterpriseops_workflow.evidence_summary_calls SET tool_result=%s WHERE call_id=%s",
                                    (Jsonb(observation), row[2]))
                 result = {"isError": not observation["verified"], "content": [{"type": "text", "text": json.dumps(observation)}]}

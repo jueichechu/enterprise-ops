@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from workflow_tracing import span, trace
-from assigned_tool import observe_tool
+from assigned_tool import MAX_STEPS, observe_tool
 from cloud_identity import runtime_auth
 
 import httpx
@@ -34,6 +34,7 @@ class IncidentState(TypedDict):
     events: list[dict[str, str]]
     release_reference: str
     tool_observation: dict
+    decisions: list[dict]
     history: HistoricalEvidence
     runbook_reference: str
     task_id: str
@@ -66,7 +67,26 @@ def retrieve_history(client, path, change):
                 "citations": [{"source_ref": hit["source_ref"], "source_version": hit["source_version"]} for hit in hits]}
 
 
+def decision_trace(client, path, fingerprint, result):
+    """Restore display fields from the same scoped receipt reads required for authorization."""
+    decisions = result.get("decisions")
+    if not decisions and not result.get("tool_observation"):
+        return result
+    steps = decisions or [result["tool_observation"]]
+    restored = []
+    for step, item in enumerate(steps, 1):
+        choice = client.get(path + "/tool-choice/" + fingerprint, params={"step": step}).raise_for_status().json()
+        if (choice["call_id"] != item["call_id"] or choice["selected_tool"] != item["selected_tool"]
+                or choice["step"] != step or choice["decision_limit"] != item.get("decision_limit", 1)):
+            raise ValueError("Tool assignment changed before delivery.")
+        restored.append({**item, "step": step, "provider": choice["provider"], "usage": choice["usage"]})
+    if not decisions:  # Original single-read checkpoint, kept in its original format.
+        return result
+    return {**result, "decisions": restored, "tool_observation": restored[0]}
+
+
 def incident_graph(client, path, fingerprint, saver):
+
     def observe(state):
         view = client.get(path).raise_for_status().json()
         if view["fingerprint"] != fingerprint:
@@ -97,21 +117,57 @@ def incident_graph(client, path, fingerprint, saver):
             return event(state, "escalated", "runbook_verification_failed")
         if view.get("release_evidence_blocked"):
             return event(state, "escalated", "release_verification_failed")
+        steps = state.get("decisions", [])
+        if steps:
+            last = steps[-1]
+            if last["decision_limit"] > 1 and last["selected_tool"] != "request_review":
+                return {"status": "decide"}
+        elif os.getenv("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1" and "tool_observation" not in state:
+            return {"status": "decide"}
         return {"status": "collect_evidence"}
 
+    def decide(state):
+        steps = state.get("decisions", [])
+        step = len(steps) + 1
+        if step > MAX_STEPS or (steps and step > steps[0]["decision_limit"]):
+            return event(state, "escalated", "decision_limit_reached")
+        with span("incident.decision", trace.SpanKind.CLIENT) as active:
+            active.set_attribute("incident.step", step)
+            try:
+                action = observe_tool(client, path, fingerprint, step)
+            except httpx.HTTPStatusError as error:
+                if error.response.status_code != 409:
+                    raise
+                return event(state, "escalated", "decision_precondition_failed")
+            active.set_attribute("incident.action", action["selected_tool"] or "unavailable")
+            active.set_attribute("incident.tokens", (action["usage"] or {}).get("totalTokenCount", 0))
+            active.set_attribute("incident.call_id", action["call_id"])
+        if "history" in action:
+            state = dict(state, history=action.pop("history"))
+        state = dict(state, decisions=[*steps, action])
+        if not steps:
+            state["tool_observation"] = action  # Retain the original trace field.
+        if action.get("reason"):
+            return event(state, "escalated", action["reason"])
+        if action["selected_tool"] == "escalate":
+            return event(state, "escalated", "model_requested_escalation")
+        if action["selected_tool"] == "request_review":
+            verified = {item["selected_tool"] for item in steps if item.get("verified")}
+            if not {"read_release", "read_runbook"} <= verified:
+                return event(state, "escalated", "insufficient_evidence")
+        elif not action.get("verified"):
+            return event(state, "escalated", "selected_evidence_unverified")
+        return dict(state, status="observe")
+
     def collect_evidence(state):
-        if os.getenv("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1" and "tool_observation" not in state:
-            observation = observe_tool(client, path, fingerprint)
-            state = dict(state, tool_observation=observation)
-            if not observation["verified"]:
-                return event(state, "escalated", observation.get("reason", "selected_evidence_unverified"))
         release_response = client.get(path + "/release-evidence")
         if release_response.status_code == 503:
             return event(state, "escalated", "release_verification_unavailable")
         release = release_response.raise_for_status().json()
         if not release or release["proposal_fingerprint"] != fingerprint:
             return event(state, "escalated", "release_missing_or_changed")
-        if "history" not in state:
+        reads = state.get("decisions") or [state.get("tool_observation", {})]
+        if "history" not in state and reads[0].get("decision_limit", 1) == 1:
             state = dict(state, history=retrieve_history(client, path, release["evidence"]["detail"]["change"]))
         book_response = client.get(path + "/runbook")
         if book_response.status_code in (404, 409, 503):
@@ -121,7 +177,8 @@ def incident_graph(client, path, fingerprint, saver):
         if (not book or current["fingerprint"] != fingerprint or book["proposal_fingerprint"] != fingerprint
                 or book["evidence_reference"] not in current["proposal"]["evidence_refs"]):
             return event(state, "escalated", "runbook_missing_or_changed")
-        if state.get("tool_observation") and state["tool_observation"].get("reference") not in current["proposal"]["evidence_refs"]:
+        if any(item.get("reference") and item["reference"] not in current["proposal"]["evidence_refs"]
+               for item in reads):
             return event(state, "escalated", "selected_evidence_unverified")
         if current["decision"]:
             return dict(state, status="observe")
@@ -135,18 +192,19 @@ def incident_graph(client, path, fingerprint, saver):
         return {}
 
     graph = StateGraph(IncidentState)
-    graph.add_node("observe", observe)
+    for node in (observe, decide, collect_evidence):
+        graph.add_node(node.__name__, node)
     graph.add_node("await_change", await_change)
-    graph.add_node("collect_evidence", collect_evidence)
     graph.add_edge(START, "observe")
     def next_node(state):
-        if state["status"] in ("collect_evidence", "observe"):
+        if state["status"] in ("collect_evidence", "observe", "decide"):
             return state["status"]
         if state["status"] in ("awaiting_review", "awaiting_worker"):
             return "await_change"
         return END
 
     graph.add_conditional_edges("observe", next_node)
+    graph.add_conditional_edges("decide", next_node)
     graph.add_conditional_edges("collect_evidence", next_node)
     graph.add_edge("await_change", "observe")
     return graph.compile(checkpointer=saver)
@@ -192,15 +250,14 @@ def advance(origin, token, dsn, run_id, action_id, operation_id=None, *, child_i
                 resume = Command(resume=True) if any(task.interrupts for task in previous.tasks) else None
                 graph.invoke(resume, config)
             result = graph.get_state(config).values or {"status": "submitted", "events": []}
+            if inspect_only and result["status"] in {"started", "observe", "decide", "collect_evidence"}:
+                # A failed turn can leave a valid intermediate checkpoint. GetTask must not advance it.
+                result = {"status": "submitted", "events": []}
             history = result.get("history")
             if history and history["citations"]:
                 visible = client.post(path + "/search/citations", json=history["citations"]).raise_for_status().json()
                 result = dict(result, history={**history, "citations": visible})
-            observed = result.get("tool_observation")
-            if observed and observed.get("call_id"):
-                choice = client.get(path + "/tool-choice/" + view["fingerprint"]).raise_for_status().json()
-                if choice["call_id"] != observed["call_id"] or choice["selected_tool"] != observed["selected_tool"]:
-                    raise ValueError("Tool assignment changed before delivery.")
+            result = decision_trace(client, path, view["fingerprint"], result)
             if os.getenv("ENTERPRISEOPS_EVIDENCE_SUMMARIES") == "1" and result.get("release_reference"):
                 method = "POST" if not inspect_only and result["status"] == "awaiting_review" else "GET"
                 try:

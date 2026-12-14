@@ -21,6 +21,7 @@ from .incident_graph import initialize, run_command, session_token, specialist_s
 
 def rehearse(python: Path, directory: Path, dsn, supervisor_python=None, fixture_tool=False) -> None:
     runs = provision(dsn)
+    recordings = []
     ledger = directory / "evidence.sqlite3"
     seed(ledger)
     port = free_port()
@@ -56,6 +57,12 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None, fixture
                 assert trace["operation_id"] == command[-1]
                 assert UUID(trace["trace_id"])
             if fixture_tool:
+                decisions = trace["decisions"]
+                expected = (["read_release", "read_history", "read_runbook", "request_review"]
+                            if run == runs[0] else ["read_runbook"])
+                assert [item["selected_tool"] for item in decisions] == expected
+                assert len({item["call_id"] for item in decisions}) == len(expected)
+                assert all(item["usage"]["totalTokenCount"] == 44 for item in decisions)
                 observation = trace["tool_observation"]
                 assert observation["provider"] == "synthetic"
                 assert observation["selected_tool"] == ("read_release" if run == runs[0] else "read_runbook")
@@ -87,10 +94,18 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None, fixture
                                          capture_output=True, timeout=30)
                 assert foreign.returncode != 0 and b"401" in foreign.stderr and not foreign.stdout
             previous_token = token
+            if fixture_tool:
+                # Export only the verified action sequence, never credentials, prompts or source identifiers.
+                recordings.append({"tenant": run.scope.tenant_id, "outcome": trace["status"], "steps": [
+                    {"action": item["selected_tool"], "verified": item.get("verified"),
+                     "matches": int(item["matches"]) if "matches" in item else None}
+                    for item in trace["decisions"]
+                ]})
             print(json.dumps(trace), flush=True)
             denied = subprocess.run(command, env=session_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token_urlsafe(32)},
                                     capture_output=True, timeout=30)
             assert denied.returncode != 0 and not denied.stdout and b"401" in denied.stderr
+    return recordings
 
 
 def main():
@@ -98,9 +113,15 @@ def main():
     parser.add_argument("--runtime-python", required=True, type=Path)
     parser.add_argument("--supervisor-python", type=Path)
     parser.add_argument("--fixture-tool-choice", action="store_true")
+    parser.add_argument("--decision-output", type=Path, help="Write a sanitized fixture replay")
     args = parser.parse_args()
+    if args.decision_output and not args.fixture_tool_choice:
+        parser.error("Decision recordings require --fixture-tool-choice.")
     with TemporaryDirectory(dir="/tmp", prefix="eops-incident-") as temp, temporary_database(Path(temp)) as dsn:
-        rehearse(args.runtime_python.absolute(), Path(temp), dsn, args.supervisor_python, args.fixture_tool_choice)
+        recordings = rehearse(args.runtime_python.absolute(), Path(temp), dsn, args.supervisor_python,
+                              args.fixture_tool_choice)
+    if args.decision_output:
+        args.decision_output.write_text(json.dumps(recordings, indent=2) + "\n")
 
 
 if __name__ == "__main__":

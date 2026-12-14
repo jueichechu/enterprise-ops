@@ -298,7 +298,7 @@ def main():
                         help="demonstrate a release ledger mismatch before Contoso's first rollback")
     parser.add_argument("--incident-runtime-python", type=Path, help="Python from the optional incident runtime environment")
     fixtures = parser.add_mutually_exclusive_group()
-    fixtures.add_argument("--fixture-tool-choice", action="store_true", help="Exercise a synthetic model-selected MCP read")
+    fixtures.add_argument("--fixture-tool-choice", action="store_true", help="Exercise bounded tool selection with a synthetic provider")
     fixtures.add_argument("--fixture-summaries", action="store_true", help="Attach a synthetic release summary and usage receipt to incident traces")
     parser.add_argument("--embedding-dir", type=Path, help="Enable pgvector search with pinned local model files")
     parser.add_argument("--readiness-python", type=Path, help="Run the bounded readiness reviewer in its CrewAI environment")

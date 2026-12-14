@@ -104,6 +104,7 @@ def observer_session(run, dsn, *, supervised, fixture_summary=False, fixture_too
 
 def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, specialist=None, *, supervisor_url=None):
     token = observer_session(run, dsn, supervised=bool(supervisor_python or supervisor_url),
+                             decision_limit=4 if graph_env.get("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1" else 1,
                              fixture_tool=graph_env.get("ENTERPRISEOPS_INCIDENT_TOOL_CHOICE") == "1",
                              fixture_summary=graph_env.get("ENTERPRISEOPS_EVIDENCE_SUMMARIES") == "1")
     command = [*cli, mode, "--run-id", str(run.scope.run_id), "--action-id", str(run.action_id)]

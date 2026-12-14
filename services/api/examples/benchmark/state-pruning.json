@@ -1,0 +1,41 @@
+{
+  "source": "Local PostgreSQL, deterministic decisions and token counts",
+  "inputs": "96c71aa099ffaa408f67091db244fd0f645924d7ed0db325d54565b5a8ca8c66",
+  "embedding_model": "Xenova/all-MiniLM-L6-v2@751bff37182d3f1213fa05d7196b954e230abad9:int8-mean-l2-v1",
+  "cases": 120,
+  "matched_fields": [
+    "id",
+    "status",
+    "failed",
+    "actions",
+    "citations",
+    "calls",
+    "tokens",
+    "snapshots"
+  ],
+  "full": {
+    "terminal_bytes": 314786,
+    "peak_bytes": 314786,
+    "checkpoint_bytes": 6782587,
+    "calls": 480,
+    "tokens": 21120,
+    "snapshots": 1840,
+    "median_ms": 633.62,
+    "completed": 111
+  },
+  "pruned": {
+    "terminal_bytes": 224532,
+    "peak_bytes": 224532,
+    "checkpoint_bytes": 4035571,
+    "calls": 480,
+    "tokens": 21120,
+    "snapshots": 1840,
+    "median_ms": 624.4,
+    "completed": 111
+  },
+  "reduction_percent": {
+    "terminal_bytes": 28.67,
+    "peak_bytes": 28.67,
+    "checkpoint_bytes": 40.5
+  }
+}

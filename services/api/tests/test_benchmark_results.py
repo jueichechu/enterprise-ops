@@ -15,15 +15,18 @@ class BenchmarkResults(unittest.TestCase):
         data.verify()
         cases, queries, documents = data.dataset()
         summary = json.loads((data.ROOT / "results.json").read_text())
-        for suite in ("baseline", "delegated", "search"):
+        for suite in ("baseline", "delegated", "react", "search"):
             self.assertEqual(summary[suite]["inputs"], data.signature())
-        for suite in ("baseline", "delegated"):
+        for suite in ("baseline", "delegated", "react"):
             rows = records(suite)
             self.assertEqual([r["id"] for r in rows], [c["incident"] for c in cases])
             failed = [r["id"] for r in rows if r["failed"]]
             self.assertEqual(summary[suite]["failed_cases"], failed)
             self.assertEqual(summary[suite]["completion_rate"], 1 - len(failed) / len(cases))
             for row, case in zip(rows, cases, strict=True):
+                if suite == "react":
+                    self.assertEqual(row["actions"][-1], "request_review")
+                    self.assertCountEqual(row["actions"][:-1], ["read_release", "read_history", "read_runbook"])
                 if not row["failed"]:
                     self.assertEqual(row["status"], case["status"])
         results = records("search")

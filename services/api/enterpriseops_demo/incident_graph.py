@@ -76,7 +76,9 @@ def supervisor_service(python, api_origin, specialist=None, reviewer_python=None
         yield origin
 
 
-def observer_session(run, dsn, *, supervised, fixture_summary=False, fixture_tool=False):
+def observer_session(run, dsn, *, supervised, fixture_summary=False, fixture_tool=False, decision_limit=1):
+    if type(decision_limit) is not int or not 1 <= decision_limit <= (5 if fixture_tool else 1):
+        raise ValueError("Invalid tool allowance.")
     subject = run.scope.tenant_id + "-graph"
     with psycopg.connect(dsn("demo_admin")) as admin:
         admin.execute("""INSERT INTO enterpriseops_workflow.identity_run_memberships
@@ -89,12 +91,14 @@ def observer_session(run, dsn, *, supervised, fixture_summary=False, fixture_too
                           (ISSUER, subject, run.scope.run_id))
         if fixture_summary or fixture_tool:
             admin.execute("""INSERT INTO enterpriseops_workflow.evidence_summary_calls
-                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose)
-                SELECT p.tenant_id,p.environment,p.run_id,p.action_id,p.fingerprint,m.principal_id,'synthetic','fixture-v1',%s
+                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose,decision_step,decision_limit)
+                SELECT p.tenant_id,p.environment,p.run_id,p.action_id,p.fingerprint,m.principal_id,'synthetic','fixture-v1',%s,step,%s
                 FROM enterpriseops_workflow.rollback_proposals p
                 JOIN enterpriseops_workflow.identity_run_memberships m USING (tenant_id,environment,run_id)
+                CROSS JOIN generate_series(1,%s) AS step
                 WHERE p.run_id=%s AND p.action_id=%s AND m.issuer=%s AND m.subject=%s ON CONFLICT DO NOTHING""",
-                ("tool_choice" if fixture_tool else "summary", run.scope.run_id, run.action_id, ISSUER, subject))
+                ("tool_choice" if fixture_tool else "summary", decision_limit, decision_limit,
+                 run.scope.run_id, run.action_id, ISSUER, subject))
     return session_token(run, dsn, subject)
 
 

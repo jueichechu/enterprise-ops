@@ -76,6 +76,9 @@ def initialize(
 
 
 def seed_gate(admin, gate, issuer, subject):
+    limit = gate.get("decision_limit", 1)
+    if type(limit) is not int or not 1 <= limit <= 5:
+        raise ValueError("Allow between one and five decisions per incident.")
     if len(gate["worker_password"]) < 24 or not re.fullmatch(
         r"projects/[a-z][a-z0-9-]+/locations/global/publishers/google/models/gemini-[a-z0-9.-]+", gate["target"]
     ):
@@ -99,9 +102,9 @@ def seed_gate(admin, gate, issuer, subject):
                 VALUES (%s,%s,%s,%s,%s,clock_timestamp()+interval '90 minutes')""",
                 (*run.scope.key, principal, sha256(case["token"].encode()).digest()))
             cursor.execute("""INSERT INTO enterpriseops_workflow.evidence_summary_calls
-                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose)
-                VALUES (%s,%s,%s,%s,%s,%s,'vertex',%s,'tool_choice')""",
-                (*run.scope.key, run.action_id, fingerprint, principal, gate["target"]))
+                (tenant_id,environment,run_id,action_id,fingerprint,principal_id,provider,target,purpose,decision_step,decision_limit)
+                SELECT %s,%s,%s,%s,%s,%s,'vertex',%s,'tool_choice',step,%s FROM generate_series(1,%s) AS step""",
+                (*run.scope.key, run.action_id, fingerprint, principal, gate["target"], limit, limit))
         manifest.append({"tenant": scenario.tenant, "run_id": str(run.scope.run_id), "action_id": str(run.action_id),
                          "executor": str(run.executor), "verifier": str(run.verifier), "operation": str(uuid4())})
     return manifest

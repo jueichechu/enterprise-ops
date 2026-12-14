@@ -1,0 +1,39 @@
+[
+  {
+    "tenant": "northstar-commerce",
+    "outcome": "resolved",
+    "steps": [
+      {
+        "action": "read_release",
+        "verified": true,
+        "matches": null
+      },
+      {
+        "action": "read_history",
+        "verified": true,
+        "matches": 5
+      },
+      {
+        "action": "read_runbook",
+        "verified": true,
+        "matches": null
+      },
+      {
+        "action": "request_review",
+        "verified": null,
+        "matches": null
+      }
+    ]
+  },
+  {
+    "tenant": "contoso-retail",
+    "outcome": "escalated",
+    "steps": [
+      {
+        "action": "read_runbook",
+        "verified": false,
+        "matches": null
+      }
+    ]
+  }
+]

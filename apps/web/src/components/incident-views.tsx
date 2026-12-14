@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
+import recordings from "@/app/runs/recorded-decisions.json";
 import { useWorkspace } from "./workspace";
 import { Activity, formatDate, StatusLabel, statusLabels } from "./workflow-ui";
 
@@ -71,6 +72,7 @@ export function RunHistory({ children }: { children?: ReactNode }) {
       <h1 className="page-title">Agent Runs</h1>
       <p className="page-subtitle">Follow investigations from evidence through approval and verification.</p>
       {demo && <RecordedRun key={customer.id} resolved={customer.id === "northstar-commerce"} customer={customer.name} />}
+      <DecisionReplay key={customer.id} tenant={customer.id} />
       {children}
       {(children || demo) && <h2>{demo ? "Your simulation" : "Workspace run"}</h2>}
       <section className="panel run-summary">
@@ -119,4 +121,24 @@ function RecordedRun({ resolved, customer }: { resolved: boolean; customer: stri
         Median request time rose from 831 ms to 978 ms.</p>
     </details>
   </section>;
+}
+
+function DecisionReplay({ tenant }: { tenant: string }) {
+  const run = recordings.find(item => item.tenant === tenant);
+  if (!run) return null;
+  return <details className="panel decision-replay">
+    <summary>Bounded ReAct investigation · {run.steps.length} {run.steps.length === 1 ? "decision" : "decisions"}</summary>
+    <p className="muted">Recorded local run · Deterministic model responses · Dec 13, 2026</p>
+    <ol>
+      {run.steps.map(step => <li key={step.action}>
+        <code>{step.action}</code>
+        <span>{step.action === "request_review" ? "Evidence checks passed. A human decision was required." :
+          !step.verified ? "The runbook version changed. The investigation stopped before approval." :
+          step.action === "read_history" ? `Found ${step.matches} matching records for the next decision.` :
+          step.action === "read_release" ? "The deployment matched the proposed change." :
+          "The assigned runbook version was verified."}</span>
+      </li>)}
+    </ol>
+    <strong>{run.outcome === "resolved" ? "Recovery verified after approval" : "Escalated for manual review"}</strong>
+  </details>;
 }

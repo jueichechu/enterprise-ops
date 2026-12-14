@@ -182,3 +182,11 @@ h3,.incident-list-row strong,.dialog-lead { font-size: 15px; }
   .evidence-item { gap: 5px; }
   .technical-button { min-width: auto; }
 }
+
+.decision-replay { margin-bottom: 24px; }
+.decision-replay summary { cursor: pointer; font-weight: 600; }
+.decision-replay p { margin: 8px 0 16px; font-size: 13px; }
+.decision-replay ol { margin: 0 0 16px; padding-left: 20px; }
+.decision-replay li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.decision-replay code { display: inline-block; min-width: 145px; font-size: 13px; color: var(--blue); }
+.decision-replay li span { display: inline-block; }

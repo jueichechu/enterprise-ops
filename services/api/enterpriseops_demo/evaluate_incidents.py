@@ -24,7 +24,7 @@ from enterpriseops_api.runbook_policy import runbook_reference
 from enterpriseops_api.source_index import replace_sources
 
 
-def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None, fixture_summary=False):
+def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None, fixture_summary=False, *, react=False):
     tenant = label["tenant"]
     books = pin = None
     if "incident" in label:
@@ -47,7 +47,8 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
         else:
             documents = list(sources(tenant))
             index_sources(writer, run, encoder)
-    token = observer_session(run, dsn, supervised=True, fixture_summary=fixture_summary)
+    token = observer_session(run, dsn, supervised=True, fixture_summary=fixture_summary,
+                             fixture_tool=react, decision_limit=4 if react else 1)
     operation_id = uuid4()
     endpoint = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{operation_id}"
     headers = {"Authorization": "Bearer " + token}
@@ -108,6 +109,19 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
                                         and (call.get("usage") or {}).get("totalTokenCount") == 64
                                         and call == replay.get("evidence_summary"))
     correlation = {"run_id": str(run.scope.run_id), "operation_id": str(operation_id)} if observed_calls is not None else {}
+    if react:
+        decisions = first.get("decisions", [])
+        actions = [step["selected_tool"] for step in decisions]
+        checks["bounded_decisions"] = (1 <= len(actions) <= 4 and len(actions) == len(set(actions))
+                                       and actions[-1] == "request_review" and decisions == replay.get("decisions"))
+        correlation.update(actions=actions, thread=trace["trace_id"])
+        with psycopg.connect(dsn("demo_admin")) as admin:
+            attempts, tokens = admin.execute("""SELECT count(*), sum((usage->>'totalTokenCount')::int)
+                FROM enterpriseops_workflow.evidence_summary_calls
+                WHERE run_id=%s AND started_at IS NOT NULL""", (run.scope.run_id,)).fetchone()
+        checks["decision_usage"] = (attempts == len(actions) and tokens == sum(
+            item["usage"]["totalTokenCount"] for item in decisions))
+        correlation.update(attempts=attempts, tokens=tokens)
     if books:
         correlation.update(incident=scenario.incident, elapsed_ms=elapsed)
     return {**correlation, "tenant": tenant, "case": label["case"], "completed": all(checks.values()), "checks": checks,

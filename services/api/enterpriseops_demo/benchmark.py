@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from random import Random
 from statistics import mean, median
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -88,6 +89,9 @@ def incidents(dsn, directory, encoder, args, baseline):
     api_env = {k: os.environ[k] for k in ("HOME", "PATH")}
     api_env.update(ENTERPRISEOPS_APPROVALS_DSN=dsn("demo_review"), ENTERPRISEOPS_EVIDENCE_DB=str(ledger),
                    ENTERPRISEOPS_EMBEDDING_DIR=str(args.embedding_dir.resolve()))
+    react = args.suite == "react"
+    if react:
+        api_env["ENTERPRISEOPS_SUMMARY_PROVIDER"] = "synthetic"
     rows = []
     with ExitStack() as stack:
         stack.enter_context(serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.benchmark_data:create_app",
@@ -96,18 +100,32 @@ def incidents(dsn, directory, encoder, args, baseline):
             supervisor = stack.enter_context(baseline_service(args.supervisor_python, origin))
         else:
             cli, env = initialize(args.runtime_python.absolute(), API.parent/"incident/incident_runtime.py", origin, dsn)
+            if react:
+                env["ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"] = "1"
+                env["ENTERPRISEOPS_PRUNE_STATE"] = "0" if args.unpruned else "1"
             specialist = stack.enter_context(specialist_service(cli, env))
             supervisor = stack.enter_context(supervisor_service(args.supervisor_python, origin, specialist))
         for label in data.dataset()[0]:
             try:
-                result = score_case(label, dsn, origin, supervisor, ledger, encoder)
+                result = score_case(label, dsn, origin, supervisor, ledger, encoder, react=react)
                 row = {"id": label["incident"], "status": result["status"], "elapsed_ms": result["elapsed_ms"],
                        "failed": [k for k, passed in result["checks"].items() if not passed]}
+                if react:
+                    row.update(actions=result["actions"], thread=result["thread"], calls=result["attempts"],
+                               tokens=result["tokens"], citations=result["history"]["citations"])
             except (requests.RequestException, psycopg.Error, KeyError, ValueError) as error:
                 row = {"id": label["incident"], "failed": [type(error).__name__]}
             rows.append(row)
             if len(rows) % 20 == 0:
                 print(len(rows), "cases scored", flush=True)
+    if react:
+        if any("thread" not in row for row in rows):
+            raise RuntimeError("Incomplete benchmark. Cannot compare checkpoint histories.")
+        threads = [row.pop("thread") for row in rows]
+        raw = subprocess.check_output([cli[0], str(API.parent/"incident"/"state_sizes.py")],
+                                      env=env, text=True, input=json.dumps(threads), timeout=90)
+        for row, sizes in zip(rows, json.loads(raw), strict=True):
+            row.update(sizes)
     passed = [int(not row["failed"]) for row in rows]
     durations = [r["elapsed_ms"] for r in rows if "elapsed_ms" in r]
     return {"count": len(rows), "completed": sum(passed), "completion_rate": mean(passed),
@@ -116,22 +134,30 @@ def incidents(dsn, directory, encoder, args, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=["search", "delegated", "baseline"])
+    parser.add_argument("suite", choices=["search", "delegated", "baseline", "react"])
     parser.add_argument("--embedding-dir", required=True, type=Path)
     parser.add_argument("--supervisor-python", type=Path)
     parser.add_argument("--runtime-python", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--unpruned", action="store_true", help="Use the original full-state ReAct checkpoints")
     args = parser.parse_args()
+    if args.unpruned and args.suite != "react":
+        parser.error("--unpruned requires the react suite")
     if args.suite != "search" and not args.supervisor_python:
         parser.error("Incident suites require --supervisor-python.")
-    if args.suite == "delegated" and not args.runtime_python:
-        parser.error("The delegated suite requires --runtime-python.")
+    if args.suite in ("delegated", "react") and not args.runtime_python:
+        parser.error("The incident specialist requires --runtime-python.")
     data.verify()
     encoder = SentenceEncoder(args.embedding_dir)
     with TemporaryDirectory(dir="/tmp") as tmp, temporary_database(Path(tmp)) as dsn:
         runs = provision(dsn, encoder=encoder)
         result = retrieval(dsn, runs, encoder, Path(tmp)) if args.suite == "search" else incidents(
             dsn, Path(tmp), encoder, args, args.suite == "baseline")
+    if args.suite == "react":
+        result.update(pruned=not args.unpruned, totals={
+            k: sum(row[k] for row in result["rows"])
+            for k in ("terminal_bytes", "peak_bytes", "checkpoint_bytes", "snapshots", "calls", "tokens")
+        })
     result.update(suite=args.suite, source="local synthetic", inputs=data.signature(), model=MODEL_ID,
                   onnxruntime=version("onnxruntime"))
     args.output.write_text(json.dumps(result, indent=2) + "\n")

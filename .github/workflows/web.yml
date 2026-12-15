@@ -1,0 +1,70 @@
+name: Release web
+on:
+  push:
+    branches: [main]
+    paths: ["apps/web/**", ".github/workflows/web.yml", ".github/scripts/web-release.sh"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-web
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck && npm run build
+      - name: Exercise the production build with disposable sessions
+        env:
+          ENTERPRISEOPS_PUBLIC_DEMO: "1"
+          ENTERPRISEOPS_WEB_ORIGIN: http://127.0.0.1:3001
+          ENTERPRISEOPS_DEMO_DATABASE: postgres://visitor@127.0.0.1:5432/postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -f demo.sql \
+            -c 'CREATE ROLE visitor LOGIN IN ROLE enterpriseops_visitor; UPDATE demo_control SET enabled=true;'
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3001 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$ENTERPRISEOPS_WEB_ORIGIN/health"
+          DEMO_TEST_ORIGIN="$ENTERPRISEOPS_WEB_ORIGIN" npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --platform linux/amd64 -t "visitor:$GITHUB_SHA" apps/web
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: enterpriseops-dev
+          workload_identity_provider: projects/309016891239/locations/global/workloadIdentityPools/enterpriseops-web/providers/github
+          service_account: web-release@enterpriseops-dev.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Verify candidate, promote and check public access
+        run: bash .github/scripts/web-release.sh

@@ -71,8 +71,8 @@ export function RunHistory({ children }: { children?: ReactNode }) {
     <div className="standard-page">
       <h1 className="page-title">Agent Runs</h1>
       <p className="page-subtitle">Follow investigations from evidence through approval and verification.</p>
-      {demo && <RecordedRun key={customer.id} resolved={customer.id === "northstar-commerce"} customer={customer.name} />}
-      <DecisionReplay key={customer.id} tenant={customer.id} />
+      {demo && <RecordedRun key={`recording-${customer.id}`} resolved={customer.id === "northstar-commerce"} customer={customer.name} />}
+      <DecisionReplay key={`decisions-${customer.id}`} tenant={customer.id} />
       {children}
       {(children || demo) && <h2>{demo ? "Your simulation" : "Workspace run"}</h2>}
       <section className="panel run-summary">

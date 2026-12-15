@@ -28,7 +28,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang="en">
       <body>
         <WorkspaceProvider workspace={workspace} demo={demo}>
-          <Shell>{children}</Shell>
+          <Shell today={new Date().toISOString().slice(0, 10)}>{children}</Shell>
         </WorkspaceProvider>
       </body>
     </html>

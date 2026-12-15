@@ -1,6 +1,7 @@
 "use client";
 
-import { IconCircleCheck, IconCoins, IconHistory, IconSearch } from "@tabler/icons-react";
+import { IconCircleCheck, IconCoins, IconSearch } from "@tabler/icons-react";
+import { StateMark } from "@/components/workflow-ui";
 import { Metrics } from "@/components/metrics";
 import { Records } from "@/components/records";
 
@@ -23,7 +24,7 @@ function Bar({ name, value, ratio, baseline = false }: { name: string; value: st
 export default function Evaluations() {
   return <article className="desk evaluations">
     <div className="hero row"><div><h1>Evaluations</h1><p>Incident resolution, evidence retrieval, and inference cost across recorded workloads.</p></div>
-      <span className="chip gray"><IconHistory size={15}/>Recorded results</span></div>
+      <StateMark tone="recorded">Recorded results</StateMark></div>
     <Metrics items={[
       [IconCircleCheck, "Task completion", "92.5%", "111 of 120 incident tasks"],
       [IconSearch, "Mean Recall@5", "0.9525", "200 labeled retrieval queries"],

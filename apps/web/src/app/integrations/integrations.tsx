@@ -3,6 +3,7 @@
 import { IconActivity, IconBrandGithub, IconDatabase, IconDatabaseSearch, IconFolder, IconInfoCircle,
   IconLock, IconSparkles, IconStack2, IconStack3, type Icon } from "@tabler/icons-react";
 import { useState } from "react";
+import { StateMark } from "@/components/workflow-ui";
 import { Records } from "@/components/records";
 import { useWorkspace } from "@/components/workspace";
 
@@ -35,7 +36,9 @@ export function Integrations({ cloudSql }: { cloudSql: boolean }) {
     const status = state === "Live" && !live ? "Unavailable" : state;
     return { name, status, detail, cells: [
       <strong key="name" className="line"><span className="iconbox" style={{color, backgroundColor: color+"0c"}}><Icon size={20} /></span>{name}</strong>,
-      purpose, <span key="status" className={"chip " + (status === "Live" ? "green" : status === benchmark ? "azure" : "gray")}>{status}</span>,
+      purpose, <StateMark key="status" tone={status === "Live" ? "success" : status === "Unavailable" ? "stopped" : "recorded"}>
+        {status}
+      </StateMark>,
       <span key="check" className="muted">{check}</span>,
     ] };
   });
@@ -49,7 +52,7 @@ export function Integrations({ cloudSql }: { cloudSql: boolean }) {
         className="button secondary" onClick={() => setFilter(choice)}>{choice} <span>{visible(choice).length}</span></button>)}</div>
       <span className="line muted"><IconLock size={16} />Read-only access</span>
     </div>
-    <Records headers={["System", "Purpose", "Status", "Verification"]} rows={visible(selected)} />
+    <Records headers={["System", "Purpose", "Connection / use", "Verification"]} rows={visible(selected)} />
     <p className="line note"><IconInfoCircle size={17} />{live ? "Only Cloud SQL is connected to this session." : "No active Cloud SQL connection."} Other entries describe earlier checks and recorded benchmarks.</p>
   </article>;
 }

@@ -7,17 +7,18 @@ import {
   IconAlertTriangle, IconCheckbox, IconDatabase, IconLayoutDashboard, IconMenu2,
   IconPlayerPlay, IconPlug, IconShieldLock, IconChartBar, IconBuildingStore, IconX,
 } from "@tabler/icons-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { formatDate } from "./workflow-ui";
 import { isRunning } from "@/lib/simulation";
 import { useWorkspace } from "./workspace";
 
 const navigation = [
-  { label: "Overview", Icon: IconLayoutDashboard, href: "/", group: "Workspace" },
+  { label: "Overview", Icon: IconLayoutDashboard, href: "/" },
   { label: "Incidents", Icon: IconAlertTriangle, href: "/incidents" },
   { label: "Approvals", Icon: IconCheckbox, href: "/approvals" },
-  { label: "Data Readiness", Icon: IconDatabase, href: "/readiness", group: "Data" },
+  { label: "Data Readiness", Icon: IconDatabase, href: "/readiness" },
   { label: "Integrations", Icon: IconPlug, href: "/integrations" },
-  { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs", group: "Monitoring" },
+  { label: "Agent Runs", Icon: IconPlayerPlay, href: "/runs" },
   { label: "Evaluations", Icon: IconChartBar, href: "/evaluations" },
 ];
 
@@ -43,16 +44,13 @@ function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
         )}
       </div>
       <nav aria-label="Main navigation">
-        {navigation.map(({ label, Icon, href, group }) => (
-          <Fragment key={href}>
-            {group && <span className="nav-group">{group}</span>}
-            <Link className={activePath === href ? "nav-item active" : "nav-item"} href={href}
-              aria-current={activePath === href ? "page" : undefined} onNavigate={onNavigate}>
-              <Icon size={19} stroke={1.7} aria-hidden="true" />{label}
-              {href === "/approvals" && scenario.status === "awaiting_approval" &&
-                <span className="approval-count">1</span>}
-            </Link>
-          </Fragment>
+        {navigation.map(({ label, Icon, href }) => (
+          <Link key={href} className={activePath === href ? "nav-item active" : "nav-item"} href={href}
+            aria-current={activePath === href ? "page" : undefined} onNavigate={onNavigate}>
+            <Icon size={19} stroke={1.7} aria-hidden="true" />{label}
+            {href === "/approvals" && scenario.status === "awaiting_approval" &&
+              <span className="approval-count">1</span>}
+          </Link>
         ))}
       </nav>
       <div className="session-note"><IconShieldLock size={19} />
@@ -62,7 +60,7 @@ function SidebarLinks({ activePath, onClose, onNavigate }: SidebarProps) {
   );
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, today }: { children: ReactNode; today: string }) {
   const { workspace, scenario, selectCustomer, demo, busy, error, reconnect } = useWorkspace();
   const pathname = usePathname();
   const reviewingRun = pathname.startsWith("/approvals/");
@@ -123,6 +121,9 @@ export function Shell({ children }: { children: ReactNode }) {
             aria-expanded={menuOpen} aria-haspopup="dialog" aria-controls="workspace-navigation" onClick={openMenu}>
             <IconMenu2 size={23} aria-hidden="true" />
           </button>
+          <div className="section-path">Workspace <span>/</span>
+            <strong>{navigation.find(item => item.href === activePath)?.label}</strong>
+          </div>
           {!reviewingRun && <label className="tenant-select">
             <span className="customer-label"><IconBuildingStore size={18} />Customer</span>
             <select aria-label="Customer" name="customer" value={scenario.fixture.investigation.customer.id}
@@ -134,7 +135,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </label>}
           <span className="prototype-label" role="status">
             {demo && busy ? "Connecting…" : error ? "Offline" : viewingActivity ? "Run activity" :
-              investigatingRun ? "Run investigation" : reviewingRun ? "Run review" : null}
+              investigatingRun ? "Run investigation" : reviewingRun ? "Run review" : <time dateTime={today}>{formatDate(today)}</time>}
           </span>
         </header>
         {error && <div className="demo-alert" role="alert">{error}

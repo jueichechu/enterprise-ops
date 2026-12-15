@@ -1,4 +1,4 @@
-import { IconArrowRight, IconCircleCheckFilled, IconClock, IconX } from "@tabler/icons-react";
+import { IconActivity, IconArrowRight, IconCircleCheckFilled, IconCircleMinus, IconClock, IconPower, IconSquareRotated, IconSquareRotatedFilled, IconX } from "@tabler/icons-react";
 import type { ActionProposal, RunEvent, RunStatus } from "@/contracts/investigation";
 
 export const statusLabels: Record<RunStatus, string> = {
@@ -29,16 +29,33 @@ export function formatDate(value: string) {
   return dateFormatter.format(new Date(value));
 }
 
+function SplitDiamond() {
+  return <span className="split-diamond" aria-hidden="true">
+    <IconSquareRotated /><IconSquareRotatedFilled />
+  </span>;
+}
+
+const markers = {
+  pending: IconPower, active: IconActivity, success: IconCircleCheckFilled,
+  blocked: SplitDiamond, stopped: IconCircleMinus, recorded: IconClock,
+};
+
+export function StateMark({ tone, children, live }: {
+  tone: keyof typeof markers; children: React.ReactNode; live?: boolean;
+}) {
+  const Marker = markers[tone];
+  return <span className={`state-mark state-${tone}`} role={live ? "status" : undefined}>
+    <Marker aria-hidden="true" stroke={1.8} />{children}
+  </span>;
+}
+
+const tones = {
+  awaiting_approval: "pending", applying: "active", verifying: "active",
+  verified: "success", rejected: "stopped", execution_failed: "blocked", verification_failed: "blocked",
+} as const;
+
 export function StatusLabel({ status, live = false }: { status: RunStatus; live?: boolean }) {
-  const awaiting = status === "awaiting_approval";
-  const tone = awaiting ? "approval-label" : status === "verified" ? "success" :
-    status === "rejected" ? "neutral" : status.endsWith("_failed") ? "danger" : "warning";
-  return (
-    <span className={"pill " + tone} role={live ? "status" : undefined}>
-      {awaiting && <IconClock size={12} stroke={1.8} aria-hidden="true" focusable="false" />}
-      {statusLabels[status]}
-    </span>
-  );
+  return <StateMark tone={tones[status]} live={live}>{statusLabels[status]}</StateMark>;
 }
 
 export function VersionChange({ proposal }: { proposal: Pick<ActionProposal, "expectedRelease" | "targetRelease"> }) {

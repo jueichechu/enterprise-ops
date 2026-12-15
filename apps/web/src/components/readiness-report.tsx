@@ -1,3 +1,4 @@
+import { StateMark } from "./workflow-ui";
 import type { SavedReadinessReport } from "@/lib/run-approvals";
 
 function checkLabel(check: string) {
@@ -28,8 +29,8 @@ export function ReadinessReport({ report }: { report: Pick<SavedReadinessReport,
       </section>}
       <section>
         <h3>Schema checks</h3>
-        {report.checks.map(check => <details key={check.check} className="readiness-check">
-          <summary>{check.passed ? "Passed" : "Needs attention"} · {checkLabel(check.check)}</summary>
+        {[...failed, ...report.checks.filter(c => c.passed)].map(check => <details key={check.check} className="readiness-check">
+          <summary><StateMark tone={check.passed ? "success" : "blocked"}>{check.passed ? "Passed" : "Failed"}</StateMark> · {checkLabel(check.check)}</summary>
           <p>Expected <code>{check.expected}</code>. Observed <code>{check.observed ?? "missing"}</code>.</p>
         </details>)}
       </section>

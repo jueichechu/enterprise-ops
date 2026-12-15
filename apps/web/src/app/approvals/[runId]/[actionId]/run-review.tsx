@@ -3,7 +3,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { IconChevronRight, IconCode } from "@tabler/icons-react";
-import { StatusLabel, VersionChange } from "@/components/workflow-ui";
+import { StateMark, StatusLabel, VersionChange } from "@/components/workflow-ui";
 import type { DeploymentEvidence } from "@/contracts/investigation";
 import { reviewSignIn } from "@/lib/review-sign-in";
 import {
@@ -43,15 +43,15 @@ function RunStatus({ view, expired }: { view: ProposalView; expired: boolean }) 
   const outcome = view.delivery?.outcome;
   if (outcome === "verified") return <StatusLabel status="verified" />;
   if (outcome === "verification_failed") return <StatusLabel status="verification_failed" />;
-  if (outcome === "blocked" && (view.delivery?.reason_code || view.delivery?.runbook_block)) return <span className="pill danger">Rollback blocked</span>;
+  if (outcome === "blocked" && (view.delivery?.reason_code || view.delivery?.runbook_block)) return <StateMark tone="blocked">Rollback blocked</StateMark>;
   if (outcome === "blocked" || outcome === "invalid_request") return <StatusLabel status="execution_failed" />;
   if (view.decision?.decision === "rejected") return <StatusLabel status="rejected" />;
-  if (view.decision?.revoked_at) return <span className="pill neutral">Approval revoked</span>;
+  if (view.decision?.revoked_at) return <StateMark tone="stopped">Approval revoked</StateMark>;
   if (outcome === "queued" || outcome === "processing") {
-    return <span className="pill warning">{outcome === "queued" ? "Queued for execution" : "Rollback in progress"}</span>;
+    return <StateMark tone="active">{outcome === "queued" ? "Queued for execution" : "Rollback in progress"}</StateMark>;
   }
-  if (expired) return <span className="pill neutral">Proposal expired</span>;
-  if (view.decision) return <span className="pill neutral">Approval recorded</span>;
+  if (expired) return <StateMark tone="stopped">Proposal expired</StateMark>;
+  if (view.decision) return <StateMark tone="recorded">Approval recorded</StateMark>;
   return <StatusLabel status="awaiting_approval" />;
 }
 

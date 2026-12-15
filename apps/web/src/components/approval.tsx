@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { IconLoader2, IconLock, IconShieldCheck } from "@tabler/icons-react";
+import { IconLoader2, IconShieldCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import type { Approval } from "@/contracts/investigation";
 import { hasProposalEvidence, isRunning } from "@/lib/simulation";
 import { Dialog } from "./dialog";
 import { useWorkspace } from "./workspace";
-import { StatusLabel, statusLabels, VersionChange } from "./workflow-ui";
+import { StateMark, StatusLabel, statusLabels, VersionChange } from "./workflow-ui";
 
 export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: boolean }) {
   const { scenario, recordDecision, resetScenario, demo, busy: saving, error } = useWorkspace();
@@ -44,10 +44,7 @@ export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: bool
       {evidenceMissing && <p className="muted">Review requires the deployment evidence. Reload after the service is available.</p>}
       <Dialog open={open && ready && !evidenceMissing} title="Review proposed rollback" onDismiss={() => setOpen(false)}>
         <div className="dialog-body">
-          <span className="pill approval-label">
-            <IconLock size={12} stroke={1.8} aria-hidden="true" focusable="false" />
-            Approval required
-          </span>
+          <StateMark tone="pending">Approval required</StateMark>
           <h3 className="dialog-lead">Roll back {proposal.target.service} to {proposal.targetRelease}</h3>
           <p className="muted">This change runs in {demo ? "your isolated session" : "the browser simulator"}.</p>
           <dl className="detail-list">

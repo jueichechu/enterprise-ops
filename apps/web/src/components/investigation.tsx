@@ -51,7 +51,7 @@ function EvidenceDetail({ evidence, scenario, dismiss }: { evidence: Evidence; s
     <div className="dialog-body">
       <div className="source-line">
         <Icon size={23} aria-hidden="true" /><span>{evidence.source}</span>
-        <span className="pill neutral">
+        <span className="record-id">
           {detail.kind === "deployment" && scenario.fixture.deploymentEvidenceSource === "service"
             ? "Service record" : "Evidence"}
         </span>
@@ -117,7 +117,7 @@ function TechnicalDetails({ scenario, inspect, dismiss }: {
   return (
     <div className="dialog-body">
       <div className="technical-intro">
-        <span className="pill neutral">Incident run</span>
+        <span className="record-id">Incident run</span>
         <p className="muted">{run.id} · {customer.name}</p>
       </div>
       <div className="tabs" role="tablist" aria-label="Technical views" onKeyDown={handleArrows}>

@@ -2,7 +2,7 @@
 
 Investigate a failed deployment, review the evidence behind a rollback, and check whether a customer’s data is ready for integration.
 
-[Open the application](https://enterpriseops-demo-309016891239.us-west1.run.app) · [Evaluation results](services/api/examples/benchmark/README.md) · [Run locally](#run-locally)
+[Open the application](https://enterpriseops-demo-309016891239.us-west1.run.app) · [Architecture](architecture/README.md) · [Evaluation results](services/api/examples/benchmark/README.md) · [Run locally](#run-locally)
 
 ![Contoso checkout incident, proposed rollback and failed readiness checks](architecture/overview.png)
 

@@ -21,3 +21,10 @@ dependencies = [
 sqlserver = ["pyodbc==5.5.0"]
 traces = ["opentelemetry-proto==1.45.2"]
 vector = ["numpy==2.5.5", "onnxruntime==1.32.0", "tokenizers==0.23.3"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["enterpriseops_api", "enterpriseops_demo"]

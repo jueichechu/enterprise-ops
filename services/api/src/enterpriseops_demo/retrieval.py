@@ -6,7 +6,7 @@ from pathlib import Path
 from enterpriseops_api.source_index import replace_sources
 
 
-CORPUS = Path(__file__).resolve().parents[1] / "examples" / "retrieval"
+CORPUS = Path(__file__).resolve().parents[2] / "examples" / "retrieval"
 TENANTS = {"northstar-commerce", "contoso-retail"}
 
 

@@ -73,7 +73,7 @@ def retrieval(dsn, runs, encoder, directory):
 def baseline_service(python, origin):
     port = free_port()
     env = {k: os.environ[k] for k in ("HOME", "PATH")}
-    env.update(PYTHONPATH=str(API), ENTERPRISEOPS_API_URL=origin)
+    env.update(PYTHONPATH=str(API / "src"), ENTERPRISEOPS_API_URL=origin)
     base = f"http://127.0.0.1:{port}"
     with serve([str(python.absolute()), "-m", "uvicorn", "benchmark_service:app", "--host", "127.0.0.1",
                 "--port", str(port), "--no-access-log"], API.parent / "supervisor", env, base + "/health", Event()):

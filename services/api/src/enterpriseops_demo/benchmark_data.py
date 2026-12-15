@@ -12,7 +12,7 @@ from enterpriseops_api.gcs_runbooks import RunbookSource
 from enterpriseops_api.runbook_policy import RunbookPolicy
 from .runbooks import runbook_evidence
 
-ROOT = Path(__file__).resolve().parents[1] / "examples/benchmark"
+ROOT = Path(__file__).resolve().parents[2] / "examples/benchmark"
 TENANTS = {"northstar": "northstar-commerce", "contoso": "contoso-retail"}
 OUTCOMES = {
     "change_a": ("approved", "resolved", "simulator_recovery_verified", "verified", 2, True),

@@ -30,14 +30,13 @@ The Terraform configuration defines the dashboard and internal API, their runtim
 
 ## Run the signed-in local demo
 
-Use Node.js 22.12 or later, Python 3.14, and PostgreSQL 18 server tools (`initdb` and `pg_ctl`) on your PATH. From the repository root, run these commands as a regular macOS or Linux user.
+Use Node.js 22.12 or later, Python 3.14, uv, and PostgreSQL 18 server tools (`initdb` and `pg_ctl`) on your PATH. From the repository root, run these commands as a regular macOS or Linux user.
 
 ```bash
 npm --prefix apps/web ci
 npm --prefix apps/web run build
 cd services/api
-python3.14 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+uv sync --locked
 .venv/bin/python -m enterpriseops_demo
 ```
 
@@ -51,7 +50,7 @@ The worker checks the linked evidence again immediately before it applies the ro
 
 After correcting the ledger, sign in as the assigned proposer and select **Publish replacement proposal** from the blocked rollback review. The replacement uses the current simulator revision and matching release pair, receives a new operation ID, and waits for a fresh approval. Reviewers can open it from the same investigation. The replacement expires after 30 minutes.
 
-For an existing deployment, apply [migration 0009](../../services/api/migrations/0009_replacement_target.sql) and set `ENTERPRISEOPS_PROPOSALS_DSN` on the API to a separate proposer role. Use the `demo_proposer` grants in the [local permission setup](../../services/api/enterpriseops_demo/grants.sql) as a reference and assign `propose` permission to the intended principal for that run.
+For an existing deployment, apply [migration 0009](../../services/api/migrations/0009_replacement_target.sql) and set `ENTERPRISEOPS_PROPOSALS_DSN` on the API to a separate proposer role. Use the `demo_proposer` grants in the [local permission setup](../../services/api/src/enterpriseops_demo/grants.sql) as a reference and assign `propose` permission to the intended principal for that run.
 
 The [incident runtime walkthrough](../../services/incident/README.md) records the evidence check, approval, and verified outcome for one proposal version. The changed-runbook scenario also records an escalation.
 
@@ -74,8 +73,7 @@ With Python 3.14, run these commands from the repository root in one terminal.
 
 ```bash
 cd services/api
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+uv sync --locked
 .venv/bin/python -m enterpriseops_api.seed
 .venv/bin/python -m uvicorn enterpriseops_api.main:app --host 127.0.0.1 --port 8001
 ```

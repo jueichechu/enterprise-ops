@@ -71,7 +71,7 @@ def supervisor_service(python, api_origin, specialist=None, reviewer_python=None
     if reviewer_python:
         env["ENTERPRISEOPS_READINESS_PYTHON"] = str(Path(reviewer_python).absolute())
     with serve([str(Path(python).absolute()), "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
-                "--host", "127.0.0.1", "--no-access-log"], Path(__file__).resolve().parents[2] / "supervisor",
+                "--host", "127.0.0.1", "--no-access-log"], Path(__file__).resolve().parents[3] / "supervisor",
                env, origin + "/health", Event()):
         yield origin
 

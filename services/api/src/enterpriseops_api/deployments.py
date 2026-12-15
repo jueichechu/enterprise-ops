@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from .simulator import RollbackProposal
 
 
-DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / ".data" / "evidence.sqlite3"
+DEFAULT_DATABASE = Path(__file__).resolve().parents[2] / ".data" / "evidence.sqlite3"
 
 ReleaseEvidenceFailure = Literal["release_evidence_unavailable", "release_evidence_mismatch"]
 LEDGER_UNAVAILABLE = "The proposal release evidence is unavailable."

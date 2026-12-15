@@ -9,7 +9,7 @@ from enterpriseops_api.bigquery_readiness import Contract, TableRef
 
 
 def prepare(project: str, dataset: str, output: Path, checked_at: datetime) -> None:
-    examples = Path(__file__).resolve().parents[1] / "examples" / "readiness"
+    examples = Path(__file__).resolve().parents[2] / "examples" / "readiness"
     bundles = {}
     for name, key, timestamp, age in (
         ("northstar", "customer_id", "event_time", 10),

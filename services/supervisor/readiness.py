@@ -26,7 +26,7 @@ async def review_assessment(run_id, action_id, assessment_id, token, interpreter
                 return work["report"]
             program = Path(__file__).with_name("readiness_review.py")
             if not program.is_file():
-                program = Path(__file__).resolve().parents[1] / "api/enterpriseops_api/readiness_review.py"
+                program = Path(__file__).resolve().parents[1] / "api/src/enterpriseops_api/readiness_review.py"
             env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
             env.update(CREWAI_DISABLE_TELEMETRY="true", OTEL_SDK_DISABLED="true", CREWAI_TRACING_ENABLED="false")
             with span("readiness.review"):

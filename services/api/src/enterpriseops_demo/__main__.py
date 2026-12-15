@@ -37,7 +37,7 @@ from enterpriseops_api.workflow_worker import process_delivery
 from .retrieval import index_sources
 from .identity import CLIENT_ID, ISSUER, provider
 
-API = Path(__file__).resolve().parents[1]
+API = Path(__file__).resolve().parents[2]
 WEB = API.parent.parent / "apps/web"
 NEXT = WEB / "node_modules/next/dist/bin/next"
 

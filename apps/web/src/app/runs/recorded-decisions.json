@@ -9,20 +9,28 @@
         "matches": null
       },
       {
-        "action": "read_history",
-        "verified": true,
-        "matches": 5
-      },
-      {
         "action": "read_runbook",
         "verified": true,
         "matches": null
+      },
+      {
+        "action": "read_history",
+        "verified": true,
+        "matches": 5
       },
       {
         "action": "request_review",
         "verified": null,
         "matches": null
       }
+    ],
+    "provider": "Gemini Developer API",
+    "model": "gemini-3.1-flash-lite",
+    "tokens_by_step": [
+      200,
+      191,
+      202,
+      196
     ]
   },
   {
@@ -30,10 +38,21 @@
     "outcome": "escalated",
     "steps": [
       {
+        "action": "read_release",
+        "verified": true,
+        "matches": null
+      },
+      {
         "action": "read_runbook",
         "verified": false,
         "matches": null
       }
+    ],
+    "provider": "Gemini Developer API",
+    "model": "gemini-3.1-flash-lite",
+    "tokens_by_step": [
+      197,
+      188
     ]
   }
 ]

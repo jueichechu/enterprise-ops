@@ -11,7 +11,8 @@ def observe_tool(client, path, fingerprint, step=1):
     if not 1 <= step <= MAX_STEPS:
         raise ValueError("Invalid decision step.")
     suffix = f"{fingerprint}?step={step}"
-    receipt = client.post(path + "/tool-choice/" + suffix).raise_for_status().json()
+    # A model selection can take longer than a ledger read. The supervisor still bounds the whole turn.
+    receipt = client.post(path + "/tool-choice/" + suffix, timeout=32).raise_for_status().json()
     if receipt["state"] == "reserved":
         raise ValueError("Tool selection pending. Retry the same operation.")
     limit = receipt.get("decision_limit", 1)

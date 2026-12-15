@@ -190,3 +190,7 @@ h3,.incident-list-row strong,.dialog-lead { font-size: 15px; }
 .decision-replay li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .decision-replay code { display: inline-block; min-width: 145px; font-size: 13px; color: var(--blue); }
 .decision-replay li span { display: inline-block; }
+.decision-replay li small { display: block; margin-block-start: 3px; }
+@media (min-width: 961px) {
+  .decision-replay li small { float: right; }
+}

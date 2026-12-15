@@ -128,15 +128,18 @@ function DecisionReplay({ tenant }: { tenant: string }) {
   if (!run) return null;
   return <details className="panel decision-replay">
     <summary>Bounded ReAct investigation · {run.steps.length} {run.steps.length === 1 ? "decision" : "decisions"}</summary>
-    <p className="muted">Recorded local run · Deterministic model responses · Dec 13, 2026</p>
+    <p className="muted">Recorded local run · {run.provider} · Dec 15, 2026<br />
+      {run.model} · {run.tokens_by_step.reduce((sum, count) => sum + count, 0)} tokens</p>
     <ol>
-      {run.steps.map(step => <li key={step.action}>
+      {run.steps.map((step, index) => <li key={step.action}>
         <code>{step.action}</code>
-        <span>{step.action === "request_review" ? "Evidence checks passed. A human decision was required." :
+        <span>{step.action === "escalate" ? "Manual review requested." :
+          step.action === "request_review" ? "Evidence checks passed. A human decision was required." :
           !step.verified ? "The runbook version changed. The investigation stopped before approval." :
           step.action === "read_history" ? `Found ${step.matches} matching records for the next decision.` :
           step.action === "read_release" ? "The deployment matched the proposed change." :
           "The assigned runbook version was verified."}</span>
+        <small className="muted">{run.tokens_by_step[index]} tokens</small>
       </li>)}
     </ol>
     <strong>{run.outcome === "resolved" ? "Recovery verified after approval" : "Escalated for manual review"}</strong>

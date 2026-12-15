@@ -44,6 +44,8 @@ Each LangGraph turn selects an unused release, history or runbook read, requests
 
 Use `--fixture-tool-choice` with `enterpriseops_demo.incident_trace` for a four-decision local rehearsal and changed-runbook escalation. The `react` benchmark suite uses the same deterministic provider.
 
+To verify live tool selection, replace `--fixture-tool-choice` with `--gemini`, include `--supervisor-python`, and supply a verified free-tier Gemini Developer API key on stdin. The local rehearsal sends release facts and observation summaries for two cases, with at most four calls each. Use `--decision-output recording.json` for sanitized actions and token counts. This command runs separately from the website and the 120-case benchmark.
+
 The graph checkpoints changed fields and retains decision IDs and evidence pins. It restores provider usage from authorized API receipts on delivery. Set `ENTERPRISEOPS_PRUNE_STATE=0` to reproduce the full-state workflow.
 
 ### Scoped summary reuse

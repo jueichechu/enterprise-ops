@@ -1,15 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { IconAlertTriangle, IconArrowRight, IconCheckbox, IconCircleCheck, IconClock, IconDatabase,
-  IconFileText, IconGitBranch, IconZoomCheck } from "@tabler/icons-react";
+import { IconArrowRight, IconCircle, IconCircleCheckFilled, IconCircleMinus, IconCircleX } from "@tabler/icons-react";
+import type { RunStatus } from "@/contracts/investigation";
+import { ReviewAction } from "@/components/approval";
 import { useWorkspace } from "@/components/workspace";
-import { formatDate, StatusLabel, VersionChange } from "@/components/workflow-ui";
-import { Metrics } from "@/components/metrics";
+import { formatDate, StateMark, StatusLabel, VersionChange } from "@/components/workflow-ui";
+import { isRunning } from "@/lib/simulation";
 import reports from "./readiness/sample-reports.json";
+import styles from "./overview.module.css";
 
-function timestamp(value: string) {
-  return formatDate(value) + " · " + new Date(value).toISOString().slice(11, 16) + " UTC";
+function Progress({ status }: { status: RunStatus }) {
+  const waiting = status === "awaiting_approval";
+  const rejected = status === "rejected";
+  const failed = status === "execution_failed" || status === "verification_failed";
+  const approved = !waiting && !rejected;
+  const verified = status === "verified";
+  const Approval = waiting ? IconCircle : rejected ? IconCircleMinus : IconCircleCheckFilled;
+  const Verification = failed ? IconCircleX : verified ? IconCircleCheckFilled : IconCircle;
+  return <ol className={styles.progress} aria-label="Rollback progress">
+    <li><IconCircleCheckFilled aria-hidden="true"/>Investigated</li>
+    <li aria-current={waiting ? "step" : undefined} className={approved ? styles.approved : undefined}>
+      <Approval aria-hidden="true"/>{waiting ? "Approval" : rejected ? "Rejected" : "Approved"}
+    </li>
+    <li aria-current={isRunning(status) ? "step" : undefined}
+      className={failed ? styles.failed : verified ? styles.done : undefined}>
+      <Verification aria-hidden="true"/>
+      {verified ? "Verified" : rejected ? "Skipped" : failed ? "Failed" : "Verification"}
+    </li>
+  </ol>;
 }
 
 export default function Overview() {
@@ -17,82 +36,72 @@ export default function Overview() {
   const { incident, customer, proposal, evidence } = scenario.fixture.investigation;
   const report = current ?? reports.find(item => item.tenant === customer.id)!;
   const counts = report.key_quality?.counts;
-  const passed = report.checks.filter(c => c.passed).length;
-  const issues = report.checks.length - passed + (counts ? counts.missing + counts.duplicates : 0);
+  const failures = report.checks.filter(check => !check.passed);
+  const issues = failures.length + (counts ? counts.missing + counts.duplicates : 0);
   const table = "tableId" in report.table ? report.table.tableId : report.table.name;
   const pending = scenario.status === "awaiting_approval";
-  const resolved = scenario.status === "verified";
   const release = evidence.find(item => item.detail.kind === "deployment");
   const activity = [
-    { icon: IconDatabase, title: "Readiness assessed", body: issues + " issues found in " + table + ".",
-      date: report.observed_at },
+    { title: "Readiness assessed", body: issues + " issues found in " + table + ".", date: report.observed_at },
     ...scenario.events.slice().reverse().map(event => ({
-      icon: event.kind === "investigated" ? IconZoomCheck : IconCheckbox,
       title: event.kind === "proposal_ready" ? "Rollback proposed" :
         event.kind === "investigated" ? "Investigation completed" : event.message,
       body: event.kind === "proposal_ready" ? "Review requested for " + incident.service + "." :
         event.kind === "investigated" ? "Deployment and error records aligned." : incident.id,
       date: event.occurredAt,
     })),
-    ...(release ? [{ icon: IconGitBranch, title: "Release deployed", date: release.observedAt,
+    ...(release ? [{ title: "Release deployed", date: release.observedAt,
       body: incident.service + " updated to " + proposal.expectedRelease + "." }] : []),
   ].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 4);
 
-  return <article className="desk">
-    <div className="hero">
-      <h1>Overview</h1>
-      <p>Investigate incidents, review changes, and check whether customer data is ready to use.</p>
-    </div>
-    <Metrics items={[
-      [IconAlertTriangle, "Open incidents", resolved ? 0 : 1, resolved ? "Recovery verified" : "Checkout service affected"],
-      [IconCheckbox, "Pending approvals", pending ? 1 : 0, pending ? "Rollback awaiting review" : "No outstanding decisions"],
-      [IconDatabase, "Data quality issues", issues, counts ? "Missing and duplicate keys" : "Schema and partition checks"],
-    ]} />
-    <div className="overview-grid">
-      <section>
-        <h2>{resolved ? "Customer workflows" : "Needs attention"}</h2>
-        <div className="panel">
-          <div className="row">
-            <div className="line eyebrow"><IconAlertTriangle size={17} />{incident.id} &nbsp; / &nbsp; {incident.service}</div>
-            <StatusLabel status={scenario.status} />
-          </div>
-          <h3>{incident.title}</h3>
-          <p>{resolved ? "Checkout recovered after rollback to " + scenario.activeRelease + "." : incident.impact}</p>
-          <div className="row metadata">
-            <span className="line"><IconFileText size={16}/>{evidence.length} evidence records</span>
-            <span className="line"><IconClock size={16}/>{timestamp(scenario.events.at(-1)!.occurredAt)}</span>
-          </div>
-          <div className="row divider">
-            <div className="line">{pending ? <><strong>Proposed rollback</strong><VersionChange proposal={proposal} /></> :
-              <strong>Current release · {scenario.activeRelease}</strong>}</div>
-            <Link className="button primary" href="/incidents/investigation">
-              {pending ? "Review incident" : "View incident"} <IconArrowRight size={16} />
-            </Link>
-          </div>
+  return <article className={styles.overview}>
+    <div>
+      <section aria-label="Incident">
+        <StatusLabel status={scenario.status} live />
+        <div className={styles.id}>
+          <Link href="/incidents/investigation">{incident.id}</Link> / {incident.service}
         </div>
-        <div className="panel">
-          <div className="row"><div className="line eyebrow"><IconDatabase size={17}/>Data Readiness &nbsp; / &nbsp; {table}</div>
-            <span className="chip amber">Needs attention</span></div>
-          <h3>{counts ? "Customer keys need repair" : "Timestamp mapping needs repair"}</h3>
-          <p>{counts ? "One row has a missing key and one repeats an existing key." :
-            "The timestamp type and partition column do not match the data contract."}</p>
-          <div className="row divider">
-            <span className="line">{report.schema_ready ? <IconCircleCheck size={17} color="#187346"/> : <IconAlertTriangle size={17}/>}
-              {passed} of {report.checks.length} schema checks passed</span>
-            <Link className="button secondary" href="/readiness">View assessment <IconArrowRight size={16}/></Link>
-          </div>
+        <h1>{incident.title}</h1>
+        <p className={styles.impact}>{scenario.status === "verified" ?
+          "Checkout recovered after rollback to " + scenario.activeRelease + "." :
+          incident.impact}</p>
+        <Progress status={scenario.status} />
+        <div className={styles.rollback}>
+          <div>{pending ? <><strong>Proposed rollback</strong><VersionChange proposal={proposal} /></> :
+            <strong>Current release · {scenario.activeRelease}</strong>}</div>
+          <ReviewAction key={customer.id} />
         </div>
+        {pending && <Link className={styles.link} href="/incidents/investigation">View investigation <IconArrowRight size={17}/></Link>}
       </section>
-      <section>
-        <h2>Recent activity</h2>
-        <div className="panel">
-          {activity.map(({ icon: Icon, title, body, date }) => <div className="event" key={title + date}>
-            <span className="bubble"><Icon size={16}/></span>
-            <div><strong>{title}</strong><p>{body}</p><time dateTime={date}>{timestamp(date)}</time></div>
-          </div>)}
-          <div className="divider"><Link className="line" href="/runs">View agent runs <IconArrowRight size={16}/></Link></div>
-        </div>
+
+      <section className={styles.readiness}>
+        <StateMark tone={issues ? "blocked" : "success"}>
+          {failures.length ? `${failures.length} ${failures.length === 1 ? "check" : "checks"} failed` :
+            issues ? `${issues} key issues` : "Checks passed"}
+        </StateMark>
+        <h2>{failures.length ? "Timestamp mapping needs repair" : issues ? "Customer keys need repair" : "Data ready"}</h2>
+        <p>Dataset <code>{table}</code></p>
+        <ul>
+          {failures.map(check => <li key={check.check}>
+            {check.check === "time_partition_column" ? "Partition column does not match the data contract." :
+              check.check.startsWith("event_time") ? "Timestamp type does not match the data contract." : check.remediation}
+          </li>)}
+          {counts && counts.missing > 0 && <li>Missing customer keys · {counts.missing}</li>}
+          {counts && counts.duplicates > 0 && <li>Duplicate customer keys · {counts.duplicates}</li>}
+        </ul>
+        <Link className={styles.link} href="/readiness">View assessment <IconArrowRight size={18}/></Link>
       </section>
     </div>
+
+    <aside className={styles.desk} aria-label="Recent activity">
+      <h2>Decision desk</h2>
+      <ol>
+        {activity.map(({ title, body, date }) => <li key={title + date}>
+          <time dateTime={date}>{formatDate(date)} · {new Date(date).toISOString().slice(11, 16)} UTC</time>
+          <strong>{title}</strong>
+          <p>{body}</p>
+        </li>)}
+      </ol>
+    </aside>
   </article>;
 }

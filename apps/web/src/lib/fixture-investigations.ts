@@ -141,7 +141,7 @@ export const fixtureInvestigationProvider = {
           runId: "RUN-2031",
           service: "retail-checkout",
           title: "Checkout failures after inventory update",
-          impact: "Checkout requests fail when an order needs a stock reservation.",
+          impact: "Orders requiring stock reservations fail.",
           finding: "The inventory connection change is the likely cause.",
           rationale: "The new release and the reservation errors began at the same time.",
           currentRelease: "v3.4.2",

@@ -4,8 +4,9 @@
 !src/
 !src/enterpriseops_api/
 src/enterpriseops_api/**
-!src/enterpriseops_api/*.py
-!src/enterpriseops_api/deployments.json
+!src/enterpriseops_api/**/
+!src/enterpriseops_api/**/*.py
+!src/enterpriseops_api/simulation/deployments.json
 !src/enterpriseops_demo/
 src/enterpriseops_demo/**
 !src/enterpriseops_demo/*.py

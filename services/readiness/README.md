@@ -5,8 +5,8 @@ Run the demo with `--readiness-python /path/to/venv/bin/python` to review the tw
 From the API environment, the readiness CLI can commit a profile and finish it in another process. Use the same assigned run, action and assessment IDs for both commands.
 
 ```sh
-python -m enterpriseops_api.bigquery_readiness "$contract" --synthetic "$metadata" --save-for "$run" "$action" "$assessment" --profile-only
-python -m enterpriseops_api.bigquery_readiness "$contract" --save-for "$run" "$action" "$assessment" --resume --reviewer-python "$reviewer_python"
+python -m enterpriseops_api.integrations.bigquery_readiness "$contract" --synthetic "$metadata" --save-for "$run" "$action" "$assessment" --profile-only
+python -m enterpriseops_api.integrations.bigquery_readiness "$contract" --save-for "$run" "$action" "$assessment" --resume --reviewer-python "$reviewer_python"
 ```
 
 Apply migration 0012 and grant the trusted readiness writer SELECT and INSERT on the profiles and reports tables. Configure its connection through `ENTERPRISEOPS_READINESS_DSN`. Resume reads the committed profile without querying the source. A new observation or changed contract requires a new assessment ID. A completed review exits with status 1 if the configured checks require attention.
@@ -19,4 +19,4 @@ Apply migration 0013 and the API grants for profiles, reports and `lock_readines
 
 From `services/api`, install Microsoft ODBC Driver 18 and `optional/requirements-sqlserver.txt`. Seed an empty development database using [the SQL fixture](../api/examples/readiness/sqlserver-fixture.sql). Assign each table's reader role to a separate login with no write grants. Configure `ENTERPRISEOPS_SQLSERVER_HOST`, `ENTERPRISEOPS_SQLSERVER_USER` and `ENTERPRISEOPS_SQLSERVER_PASSWORD` privately. The host must match a trusted TLS certificate.
 
-Run `python -m enterpriseops_api.sqlserver_readiness examples/readiness/northstar.sqlserver.json` or use `contoso.sqlserver.json` with its own login. Use the same saved-stage flags as above. The timestamp column is UTC. Key counts cover the last two freshness windows. The sample times are relative to fixture creation.
+Run `python -m enterpriseops_api.integrations.sqlserver_readiness examples/readiness/northstar.sqlserver.json` or use `contoso.sqlserver.json` with its own login. Use the same saved-stage flags as above. The timestamp column is UTC. Key counts cover the last two freshness windows. The sample times are relative to fixture creation.

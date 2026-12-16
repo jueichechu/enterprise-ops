@@ -6,11 +6,11 @@ from uuid import uuid4
 
 from psycopg.errors import InsufficientPrivilege, LockNotAvailable
 
-from enterpriseops_api.simulator import (
+from enterpriseops_api.simulation.simulator import (
     RollbackProposal, RollbackRejected, decide_rollback, execute_rollback,
     publish_rollback, revoke_rollback, verify_rollback,
 )
-from enterpriseops_api.workflow_intake import RunScope, scoped_transaction
+from enterpriseops_api.workflows.workflow_intake import RunScope, scoped_transaction
 from test_workflow_intake import ADMIN, POSTGRES_AVAILABLE, SIMULATOR, WORKER, temporary_postgres
 
 

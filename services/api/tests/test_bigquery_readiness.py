@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 from requests import Response, Session
 
-from enterpriseops_api.bigquery_readiness import Contract, LIMIT, Metadata, assess, read_table
+from enterpriseops_api.integrations.bigquery_readiness import Contract, LIMIT, Metadata, assess, read_table
 
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/readiness"
@@ -50,7 +50,7 @@ class ReadinessTests(unittest.TestCase):
 
     def test_row_freshness_boundaries_and_legacy_contract(self):
         from datetime import datetime, timedelta, timezone
-        from enterpriseops_api.bigquery_readiness import Observation
+        from enterpriseops_api.integrations.bigquery_readiness import Observation
 
         contract, data = sample("northstar")
         metadata = Metadata.model_validate(data)
@@ -67,7 +67,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(assess(contoso, Metadata.model_validate(data), source="synthetic")["freshness"]["status"], "incompatible")
 
     def test_query_limits_provenance_and_incomplete_result(self):
-        from enterpriseops_api.bigquery_readiness import query_freshness
+        from enterpriseops_api.integrations.bigquery_readiness import query_freshness
 
         contract, data = sample("northstar")
         metadata = Metadata.model_validate(data)

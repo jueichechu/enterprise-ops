@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from enterpriseops_api.source_index import replace_sources
+from enterpriseops_api.retrieval.source_index import replace_sources
 
 
 CORPUS = Path(__file__).resolve().parents[2] / "examples" / "retrieval"

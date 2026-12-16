@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import httpx2
 
-from enterpriseops_api.github_deployments import (
+from enterpriseops_api.integrations.github_deployments import (
     API_VERSION,
     MAX_RESPONSE_BYTES,
     GitHubRateLimited,
@@ -12,8 +12,8 @@ from enterpriseops_api.github_deployments import (
     GitHubSource,
     read_deployments,
 )
-from enterpriseops_api.incident_deployments import INCIDENT_READ, IncidentDeploymentRead, IncidentDeploymentReader
-from enterpriseops_api.workflow_intake import RunScope
+from enterpriseops_api.integrations.incident_deployments import INCIDENT_READ, IncidentDeploymentRead, IncidentDeploymentReader
+from enterpriseops_api.workflows.workflow_intake import RunScope
 
 
 SOURCE = GitHubSource("fixture-owner/demo", "enterpriseops-synthetic")
@@ -40,7 +40,7 @@ class GitHubDeploymentTest(unittest.TestCase):
         task = IncidentDeploymentRead(schema_version=1, kind=INCIDENT_READ, incident_id=incident,
                                       repository=SOURCE.repository, github_environment=SOURCE.environment, page=1)
         client = httpx2.Client(transport=httpx2.MockTransport(lambda _: httpx2.Response(429, headers={"Retry-After": "45"})))
-        with patch("enterpriseops_api.incident_deployments.Client", return_value=client) as open_client:
+        with patch("enterpriseops_api.integrations.incident_deployments.Client", return_value=client) as open_client:
             for wrong_scope, wrong_task in (
                 (RunScope("contoso", scope.environment, scope.run_id), task),
                 (scope, task.model_copy(update={"repository": "other-owner/other"})),

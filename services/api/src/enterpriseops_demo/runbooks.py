@@ -5,8 +5,8 @@ from hashlib import sha256
 
 import google_crc32c
 
-from enterpriseops_api.gcs_runbooks import RunbookEvidence, RunbookSource, RunbookVersion
-from enterpriseops_api.runbook_policy import RunbookPolicy
+from enterpriseops_api.integrations.gcs_runbooks import RunbookEvidence, RunbookSource, RunbookVersion
+from enterpriseops_api.incidents.runbook_policy import RunbookPolicy
 
 
 def fixture_runbook(source: RunbookSource) -> RunbookEvidence:

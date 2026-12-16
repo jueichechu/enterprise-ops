@@ -15,7 +15,7 @@ from threading import Event
 import psycopg
 import requests
 
-from enterpriseops_api.seed import seed
+from enterpriseops_api.simulation.seed import seed
 from .__main__ import API, free_port, provision, run_pending_rollbacks, serve, temporary_database
 from .incident_graph import initialize, run_command, session_token, specialist_service, supervisor_service
 

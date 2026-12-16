@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 
-from enterpriseops_api.bigquery_readiness import Contract, TableRef
+from enterpriseops_api.integrations.bigquery_readiness import Contract, TableRef
 
 
 def prepare(project: str, dataset: str, output: Path, checked_at: datetime) -> None:

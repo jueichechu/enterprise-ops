@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
 
-from enterpriseops_api.embeddings import MODEL_ID, SentenceEncoder
+from enterpriseops_api.retrieval.embeddings import MODEL_ID, SentenceEncoder
 from enterpriseops_api.main import create_app
 from .__main__ import provision, temporary_database
 from .incident_graph import session_token

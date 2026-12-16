@@ -1,5 +1,7 @@
 # API and workflow operations
 
+[Module map](src/enterpriseops_api/README.md) · [SQL migrations](migrations) · [Tests](tests)
+
 Commands start at the repository root unless a section specifies another directory.
 
 ## Run the packaged dashboard
@@ -74,7 +76,7 @@ With Python 3.14, run these commands from the repository root in one terminal.
 ```bash
 cd services/api
 uv sync --locked
-.venv/bin/python -m enterpriseops_api.seed
+.venv/bin/python -m enterpriseops_api.simulation.seed
 .venv/bin/python -m uvicorn enterpriseops_api.main:app --host 127.0.0.1 --port 8001
 ```
 
@@ -92,7 +94,7 @@ The dispatcher can check stale queue tasks and submit pending work for provision
 
 ```bash
 cd services/api
-.venv/bin/python -m enterpriseops_api.cloud_dispatch --scheduled
+.venv/bin/python -m enterpriseops_api.workflows.cloud_dispatch --scheduled
 ```
 
 Each invocation processes up to two task lookups and two submissions per configured run by default. It prints aggregate counts and exits with an error if a run fails. The command can serve as the entry point for a scheduled job.
@@ -103,7 +105,7 @@ With read-only application credentials for a provisioned bucket, the API package
 
 ```bash
 cd services/api
-.venv/bin/python -m enterpriseops_api.gcs_runbooks BUCKET 'runbooks/checkout.md'
+.venv/bin/python -m enterpriseops_api.integrations.gcs_runbooks BUCKET 'runbooks/checkout.md'
 ```
 
 For signed-in investigations, set `ENTERPRISEOPS_RUNBOOK_SOURCES` on the API to a JSON array with `tenant_id`, `environment`, `incident_id`, `bucket`, and `object_name` per binding. **Open incident runbook** shows the verified text and object version. For rollback proposals using a configured runbook, include the deployment record and the reader’s `--proposal-reference` output in `evidence_refs`. Configure the same sources on the API and worker. Run the local demo with `--scenario changed-runbook` to see Contoso’s approval blocked after a version change.
@@ -114,7 +116,7 @@ Set `ENTERPRISEOPS_GITHUB_DEPLOYMENT_SOURCES` on the intake and worker processes
 
 ```bash
 cd services/api
-.venv/bin/python -m enterpriseops_api.incident_deployments \
+.venv/bin/python -m enterpriseops_api.integrations.incident_deployments \
   --tenant CUSTOMER --environment demo --run-id RUN_UUID \
   --operation-id OPERATION_UUID --incident-id INC-1042
 ```
@@ -122,7 +124,7 @@ cd services/api
 The command returns the durable task ID. Use the configured queue dispatcher, or run the worker directly with its `ENTERPRISEOPS_WORKFLOW_DSN` and the returned task ID.
 
 ```bash
-.venv/bin/python -m enterpriseops_api.workflow_worker \
+.venv/bin/python -m enterpriseops_api.workflows.workflow_worker \
   --tenant CUSTOMER --environment demo --run-id RUN_UUID --task-id TASK_UUID
 ```
 
@@ -170,7 +172,7 @@ Open **Data Readiness** in the dashboard and switch customers to inspect the two
 From `services/api`, run the same assessment against example metadata with the API dependencies installed.
 
 ```bash
-python -m enterpriseops_api.bigquery_readiness examples/readiness/contoso.contract.json --synthetic examples/readiness/contoso.metadata.json
+python -m enterpriseops_api.integrations.bigquery_readiness examples/readiness/contoso.contract.json --synthetic examples/readiness/contoso.metadata.json
 ```
 
 For a live read, supply an operator-configured contract and omit `--synthetic`. Application Default Credentials need permission to read metadata on the selected table. The default read fetches table schema and ETag. Exit codes are 0 for a passing contract, 1 for failed checks and 2 for an input or read failure. For contracts with a freshness policy, add `--query-project PROJECT --dry-run` to estimate the scan. Omit `--dry-run` to measure the latest timestamp with the configured byte cap and an eight-second job timeout. A null aggregate means no timestamp in the lookback window (twice the allowed age). Set `unique_key` to a mapped string field to count missing keys and extra rows sharing a trimmed key in that window. [BigQuery table metadata](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/tables/get)

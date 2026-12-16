@@ -24,15 +24,15 @@ from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege
 from requests import ConnectionError, Response, Session
 
-from enterpriseops_api.cloud_dispatch import CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending, reconcile_pending
-from enterpriseops_api.incident_deployments import IncidentDeploymentReader
+from enterpriseops_api.workflows.cloud_dispatch import CloudTasksConfig, CloudTasksQueue, QueueUnavailable, dispatch_pending, reconcile_pending
+from enterpriseops_api.integrations.incident_deployments import IncidentDeploymentReader
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.simulator import RollbackProposal, execute_queued_rollback, publish_rollback
-from enterpriseops_api.worker_http import GOOGLE_ISSUER, WorkerConfig, create_worker_app
-from enterpriseops_api.workflow_delivery import WORKER_PATH
-from enterpriseops_api.workflow_intake import RunScope, accept_task, claim_task, get_task_result
-from enterpriseops_api.workflow_worker import process_delivery
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.simulation.simulator import RollbackProposal, execute_queued_rollback, publish_rollback
+from enterpriseops_api.workflows.worker_http import GOOGLE_ISSUER, WorkerConfig, create_worker_app
+from enterpriseops_api.workflows.workflow_delivery import WORKER_PATH
+from enterpriseops_api.workflows.workflow_intake import RunScope, accept_task, claim_task, get_task_result
+from enterpriseops_api.workflows.workflow_worker import process_delivery
 from test_github_deployments import DEPLOYMENT as GITHUB_DEPLOYMENT
 from test_identity_sessions import bearer, fixture_key_set
 from test_workflow_delivery import DEPLOYMENT_READ
@@ -152,7 +152,7 @@ class CloudDeliveryTest(unittest.TestCase):
         }])
         settings = {"ENTERPRISEOPS_GITHUB_DEPLOYMENT_SOURCES": bindings, "ENTERPRISEOPS_INTAKE_DSN": self.dsn(RUNTIME)}
         command = [
-            sys.executable, "-m", "enterpriseops_api.incident_deployments", "--tenant", self.scope.tenant_id,
+            sys.executable, "-m", "enterpriseops_api.integrations.incident_deployments", "--tenant", self.scope.tenant_id,
             "--environment", self.scope.environment, "--run-id", str(self.scope.run_id), "--operation-id",
             str(uuid4()), "--incident-id", "INC-1042", "--page", "2",
         ]
@@ -178,7 +178,7 @@ class CloudDeliveryTest(unittest.TestCase):
         headers = bearer(self.token())
         with (
             TestClient(create_worker_app(config, jwks_url=self.jwks)) as worker,
-            patch("enterpriseops_api.incident_deployments.Client",
+            patch("enterpriseops_api.integrations.incident_deployments.Client",
                   side_effect=lambda **kwargs: httpx2.Client(transport=httpx2.MockTransport(github), **kwargs)),
         ):
             self.assertEqual(worker.post(WORKER_PATH, json=payload, headers=headers).status_code, 503)

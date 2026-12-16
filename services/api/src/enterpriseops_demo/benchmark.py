@@ -16,10 +16,10 @@ from fastapi.testclient import TestClient
 import psycopg
 import requests
 
-from enterpriseops_api.embeddings import MODEL_ID, SentenceEncoder
+from enterpriseops_api.retrieval.embeddings import MODEL_ID, SentenceEncoder
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.source_index import replace_sources
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.retrieval.source_index import replace_sources
 from . import benchmark_data as data
 from .__main__ import API, free_port, provision, serve, temporary_database
 from .evaluate_incidents import score_case

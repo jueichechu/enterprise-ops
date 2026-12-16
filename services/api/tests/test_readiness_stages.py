@@ -23,7 +23,7 @@ class ReadinessStagesTest(unittest.TestCase):
             for name, run in zip(("northstar", "contoso"), runs, strict=True):
                 contract = examples / f"{name}.contract.json"
                 key = ["--save-for", str(run.scope.run_id), str(run.action_id), assessment]
-                base = [sys.executable, "-m", "enterpriseops_api.bigquery_readiness"]
+                base = [sys.executable, "-m", "enterpriseops_api.integrations.bigquery_readiness"]
                 fixture = Path(temp) / "source.json"
                 fixture.write_bytes((examples / f"{name}.metadata.json").read_bytes())
                 def invoke(*args):

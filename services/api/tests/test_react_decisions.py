@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 import psycopg
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.summary_provider import SummaryProvider
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.inference.summary_provider import SummaryProvider
 from enterpriseops_demo.__main__ import provision, temporary_database
 from enterpriseops_demo.incident_graph import observer_session
 from enterpriseops_demo.runbooks import demo_policy

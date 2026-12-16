@@ -13,7 +13,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 from enterpriseops_api.db_preflight import main as check_runtime_logins
-from enterpriseops_api.simulator import record_rollback_proposal
+from enterpriseops_api.simulation.simulator import record_rollback_proposal
 
 from .__main__ import API, SCENARIOS, provision_scenario
 

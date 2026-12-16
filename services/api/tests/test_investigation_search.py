@@ -56,7 +56,7 @@ class InvestigationSearchTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("EOPS_TEST_EMBEDDING_DIR"), "requires pinned model files and pgvector")
     def test_vector_scope_version_and_revocation(self):
-        from enterpriseops_api.embeddings import SentenceEncoder
+        from enterpriseops_api.retrieval.embeddings import SentenceEncoder
         encoder = SentenceEncoder(Path(os.environ["EOPS_TEST_EMBEDDING_DIR"]))
         with TemporaryDirectory(dir="/tmp") as tmp, temporary_database(Path(tmp)) as dsn:
             north, south = provision(dsn, encoder=encoder)

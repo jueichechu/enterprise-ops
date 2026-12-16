@@ -16,8 +16,8 @@ import httpx2 as httpx
 import psycopg
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.summary_provider import parse_response, SummaryProvider
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.inference.summary_provider import parse_response, SummaryProvider
 from enterpriseops_demo.__main__ import provision, run_pending_rollbacks, temporary_database
 from enterpriseops_demo.runbooks import demo_policy
 from enterpriseops_demo.incident_graph import observer_session, session_token
@@ -41,7 +41,7 @@ class ProviderTest(unittest.TestCase):
                 {"thought": True, "text": "hidden"}, {"text": "Release evidence summary."}]}}],
                 "usageMetadata": {"promptTokenCount": 10, "thoughtsTokenCount": 2, "totalTokenCount": 19}})
         client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
-        with patch("enterpriseops_api.summary_provider.httpx.AsyncClient", return_value=client):
+        with patch("enterpriseops_api.inference.summary_provider.httpx.AsyncClient", return_value=client):
             body = asyncio.run(SummaryProvider("vertex", target).generate({"change": "fixture"}))
         text, usage = parse_response(body)
         self.assertEqual(visited, ["metadata.google.internal", "us-west1-aiplatform.googleapis.com"])

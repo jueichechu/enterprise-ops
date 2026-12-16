@@ -16,11 +16,11 @@ from uuid import uuid4
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege
 
-from enterpriseops_api.seed import seed
-from enterpriseops_api.workflow_intake import (
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.workflows.workflow_intake import (
     LeaseLost, RunScope, accept_task, claim_task, complete_task, get_task_result,
 )
-from enterpriseops_api.workflow_worker import process_delivery
+from enterpriseops_api.workflows.workflow_worker import process_delivery
 from test_workflow_intake import ADMIN, POSTGRES_AVAILABLE, WORKER, temporary_postgres
 
 
@@ -184,7 +184,7 @@ class WorkflowDeliveryTest(unittest.TestCase):
             evidence_db = Path(directory) / "evidence.sqlite3"
             seed(evidence_db)
             command = [
-                sys.executable, "-m", "enterpriseops_api.workflow_worker", "--tenant", self.scope.tenant_id,
+                sys.executable, "-m", "enterpriseops_api.workflows.workflow_worker", "--tenant", self.scope.tenant_id,
                 "--environment", self.scope.environment, "--run-id", str(self.scope.run_id), "--task-id",
                 str(task_id), "--evidence-db", str(evidence_db),
             ]

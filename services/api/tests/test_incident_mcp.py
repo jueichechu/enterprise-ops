@@ -12,8 +12,8 @@ import psycopg
 import httpx2 as httpx
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.summary_provider import parse_tool_choice, SummaryProvider
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.inference.summary_provider import parse_tool_choice, SummaryProvider
 from enterpriseops_demo.__main__ import provision, temporary_database
 from enterpriseops_demo.incident_graph import observer_session, session_token
 from enterpriseops_demo.runbooks import demo_policy
@@ -30,7 +30,7 @@ class ChoiceTest(unittest.TestCase):
             self.assertEqual(str(request.url), "https://aiplatform.googleapis.com/v1/" + target + ":generateContent")
             return httpx.Response(200, json={})
         client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
-        with patch("enterpriseops_api.summary_provider.httpx.AsyncClient", return_value=client):
+        with patch("enterpriseops_api.inference.summary_provider.httpx.AsyncClient", return_value=client):
             asyncio.run(provider.choose_tool({"change": "fixture"}))
 
     def test_vertex_request_and_strict_selection(self):

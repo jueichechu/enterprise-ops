@@ -7,7 +7,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
+from enterpriseops_api.simulation.seed import seed
 
 
 class DeploymentApiTest(unittest.TestCase):

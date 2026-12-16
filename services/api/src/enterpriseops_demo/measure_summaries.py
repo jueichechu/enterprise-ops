@@ -10,8 +10,8 @@ from time import monotonic, sleep
 
 import httpx2 as httpx
 
-from enterpriseops_api.summary_cache import configured_cache
-from enterpriseops_api.summary_provider import SummaryProvider
+from enterpriseops_api.inference.summary_cache import configured_cache
+from enterpriseops_api.inference.summary_provider import SummaryProvider
 from .__main__ import temporary_database
 from .evaluate_summaries import evaluate
 

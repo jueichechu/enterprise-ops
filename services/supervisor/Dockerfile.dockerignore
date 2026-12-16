@@ -9,7 +9,8 @@
 !api/
 !api/src/
 !api/src/enterpriseops_api/
-!api/src/enterpriseops_api/readiness_review.py
+!api/src/enterpriseops_api/readiness/
+!api/src/enterpriseops_api/readiness/readiness_review.py
 !readiness/
 !readiness/requirements.txt
 !incident/workflow_tracing.py

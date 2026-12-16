@@ -24,15 +24,15 @@ import requests
 from psycopg.conninfo import make_conninfo
 
 from enterpriseops_demo.runbooks import demo_policy
-from enterpriseops_api.runbook_policy import runbook_reference
-from enterpriseops_api.embeddings import SentenceEncoder
-from enterpriseops_api.deployments import deployment_record_id
-from enterpriseops_api.seed import seed
-from enterpriseops_api.simulator import RollbackProposal, publish_rollback
-from enterpriseops_api.bigquery_readiness import Contract, Metadata, assess
-from enterpriseops_api.readiness_stages import finish_profile, record_profile
-from enterpriseops_api.workflow_intake import RunScope, bind_run_scope, scoped_transaction
-from enterpriseops_api.workflow_worker import process_delivery
+from enterpriseops_api.incidents.runbook_policy import runbook_reference
+from enterpriseops_api.retrieval.embeddings import SentenceEncoder
+from enterpriseops_api.simulation.deployments import deployment_record_id
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.simulation.simulator import RollbackProposal, publish_rollback
+from enterpriseops_api.integrations.bigquery_readiness import Contract, Metadata, assess
+from enterpriseops_api.readiness.readiness_stages import finish_profile, record_profile
+from enterpriseops_api.workflows.workflow_intake import RunScope, bind_run_scope, scoped_transaction
+from enterpriseops_api.workflows.workflow_worker import process_delivery
 
 from .retrieval import index_sources
 from .identity import CLIENT_ID, ISSUER, provider

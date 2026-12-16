@@ -13,15 +13,15 @@ from uuid import uuid4
 import psycopg
 import requests
 
-from enterpriseops_api.embeddings import MODEL_ID, SentenceEncoder
-from enterpriseops_api.seed import seed
-from enterpriseops_api.simulator import publish_rollback
+from enterpriseops_api.retrieval.embeddings import MODEL_ID, SentenceEncoder
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.simulation.simulator import publish_rollback
 from .__main__ import API, SCENARIOS, Scenario, free_port, provision, provision_scenario, run_pending_rollbacks, serve, temporary_database
 from .incident_graph import initialize, observer_session, session_token, specialist_service, supervisor_service
 from .retrieval import index_sources, sources
 from . import benchmark_data
-from enterpriseops_api.runbook_policy import runbook_reference
-from enterpriseops_api.source_index import replace_sources
+from enterpriseops_api.incidents.runbook_policy import runbook_reference
+from enterpriseops_api.retrieval.source_index import replace_sources
 
 
 def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=None, fixture_summary=False, *, react=False):

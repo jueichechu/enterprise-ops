@@ -12,9 +12,9 @@ import google_crc32c
 import psycopg
 from requests import Response, Session
 
-from enterpriseops_api.embeddings import SentenceEncoder
+from enterpriseops_api.retrieval.embeddings import SentenceEncoder
 from enterpriseops_api.main import create_app
-from enterpriseops_api.sync_sources import Binding, Incident, refresh
+from enterpriseops_api.retrieval.sync_sources import Binding, Incident, refresh
 from enterpriseops_demo.__main__ import provision, temporary_database
 from enterpriseops_demo.incident_graph import session_token
 

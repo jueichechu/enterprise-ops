@@ -18,16 +18,16 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege, LockNotAvailable
 
-from enterpriseops_api.deployments import deployment_record_id
-from enterpriseops_api.github_deployments import GitHubSource
-from enterpriseops_api.incident_deployments import INCIDENT_READ, IncidentDeploymentRead
+from enterpriseops_api.simulation.deployments import deployment_record_id
+from enterpriseops_api.integrations.github_deployments import GitHubSource
+from enterpriseops_api.integrations.incident_deployments import INCIDENT_READ, IncidentDeploymentRead
 from enterpriseops_api.main import create_app
-from enterpriseops_api.seed import seed
-from enterpriseops_api.simulator import (
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.simulation.simulator import (
     RollbackProposal, decide_rollback, execute_queued_rollback, publish_rollback, revoke_rollback,
 )
-from enterpriseops_api.workflow_intake import LeaseLost, RunScope, accept_task, claim_task, complete_task, get_task_result
-from enterpriseops_api.workflow_worker import process_delivery
+from enterpriseops_api.workflows.workflow_intake import LeaseLost, RunScope, accept_task, claim_task, complete_task, get_task_result
+from enterpriseops_api.workflows.workflow_worker import process_delivery
 from test_workflow_intake import (
     ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, PROPOSAL_API, ROLLBACK_WORKER, SIMULATOR, temporary_postgres,
 )
@@ -88,7 +88,7 @@ class ApprovalApiTest(unittest.TestCase):
         return {"Authorization": f"Bearer {token}"}
 
     def test_runbook_rechecks_scope_and_revocation_before_releasing_content(self):
-        from enterpriseops_api.gcs_runbooks import RunbookSource
+        from enterpriseops_api.integrations.gcs_runbooks import RunbookSource
         from enterpriseops_demo.runbooks import fixture_runbook
 
         key = (self.scope.tenant_id, self.scope.environment, "INC-1042")
@@ -127,7 +127,7 @@ class ApprovalApiTest(unittest.TestCase):
 
     def test_runbook_version_gates_approval_and_worker_effect(self):
         from enterpriseops_demo.runbooks import demo_policy
-        from enterpriseops_api.runbook_policy import RunbookPolicy, runbook_reference
+        from enterpriseops_api.incidents.runbook_policy import RunbookPolicy, runbook_reference
 
         policy = demo_policy()
         source = policy.sources[(self.scope.tenant_id, "demo", "INC-1042")]
@@ -191,7 +191,7 @@ class ApprovalApiTest(unittest.TestCase):
         self.assertEqual(submit().status_code, 403)
 
     def test_saved_readiness_scope_history_and_retry(self):
-        from enterpriseops_api.run_readiness import save_report
+        from enterpriseops_api.readiness.run_readiness import save_report
 
         report = {"tenant": self.scope.tenant_id, "environment": self.scope.environment,
                   "table": {"tableId": "checkout"}, "source": "synthetic", "etag": "v1", "checks": []}
@@ -625,7 +625,7 @@ class ApprovalApiTest(unittest.TestCase):
             "ENTERPRISEOPS_ROLLBACK_VERIFIER_ID": str(self.verifier),
         }
         command = [
-            sys.executable, "-m", "enterpriseops_api.workflow_worker", "--tenant", self.scope.tenant_id,
+            sys.executable, "-m", "enterpriseops_api.workflows.workflow_worker", "--tenant", self.scope.tenant_id,
             "--environment", self.scope.environment, "--run-id", str(self.scope.run_id), "--task-id", str(task_id),
         ]
         first = json.loads(subprocess.check_output(command, env=env, text=True, timeout=10))

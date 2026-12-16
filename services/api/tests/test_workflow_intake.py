@@ -13,7 +13,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.errors import InsufficientPrivilege
 
-from enterpriseops_api.workflow_intake import OperationConflict, RunScope, accept_task, get_task
+from enterpriseops_api.workflows.workflow_intake import OperationConflict, RunScope, accept_task, get_task
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"

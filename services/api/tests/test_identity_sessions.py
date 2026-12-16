@@ -17,10 +17,10 @@ from jwt.algorithms import RSAAlgorithm
 from psycopg.conninfo import make_conninfo
 from psycopg.errors import InsufficientPrivilege
 
-from enterpriseops_api.identity_sessions import IdentityConfig
+from enterpriseops_api.auth.identity_sessions import IdentityConfig
 from enterpriseops_api.main import create_app
-from enterpriseops_api.simulator import RollbackProposal, publish_rollback
-from enterpriseops_api.workflow_intake import RunScope
+from enterpriseops_api.simulation.simulator import RollbackProposal, publish_rollback
+from enterpriseops_api.workflows.workflow_intake import RunScope
 from test_workflow_intake import ADMIN, APPROVAL_API, POSTGRES_AVAILABLE, SESSION_ISSUER, SIMULATOR, temporary_postgres
 
 

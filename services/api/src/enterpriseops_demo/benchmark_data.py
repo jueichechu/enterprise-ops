@@ -7,9 +7,9 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 
-from enterpriseops_api.deployments import deployment_record_id
-from enterpriseops_api.gcs_runbooks import RunbookSource
-from enterpriseops_api.runbook_policy import RunbookPolicy
+from enterpriseops_api.simulation.deployments import deployment_record_id
+from enterpriseops_api.integrations.gcs_runbooks import RunbookSource
+from enterpriseops_api.incidents.runbook_policy import RunbookPolicy
 from .runbooks import runbook_evidence
 
 ROOT = Path(__file__).resolve().parents[2] / "examples/benchmark"

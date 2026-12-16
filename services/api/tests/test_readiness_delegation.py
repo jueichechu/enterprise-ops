@@ -9,8 +9,8 @@ import unittest
 import psycopg
 import requests
 
-from enterpriseops_api.readiness_review import findings
-from enterpriseops_api.seed import seed
+from enterpriseops_api.readiness.readiness_review import findings
+from enterpriseops_api.simulation.seed import seed
 from enterpriseops_demo.__main__ import API, assign_readiness, free_port, provision, serve, temporary_database
 from enterpriseops_demo.workflow_traces import collector
 from enterpriseops_demo.incident_graph import session_token, supervisor_service

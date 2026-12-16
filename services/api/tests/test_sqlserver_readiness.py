@@ -12,8 +12,8 @@ from fastapi.testclient import TestClient
 import psycopg
 
 from enterpriseops_api.main import create_app
-from enterpriseops_api.readiness_stages import finish_profile, record_profile
-from enterpriseops_api.sqlserver_readiness import Contract, profile
+from enterpriseops_api.readiness.readiness_stages import finish_profile, record_profile
+from enterpriseops_api.integrations.sqlserver_readiness import Contract, profile
 from enterpriseops_demo.__main__ import API, provision, temporary_database
 from enterpriseops_demo.incident_graph import session_token
 

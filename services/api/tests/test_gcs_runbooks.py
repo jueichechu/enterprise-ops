@@ -12,7 +12,7 @@ from google.oauth2.credentials import Credentials
 import google_crc32c
 from requests import ConnectionError, Response, Session
 
-from enterpriseops_api.gcs_runbooks import (
+from enterpriseops_api.integrations.gcs_runbooks import (
     MAX_METADATA_BYTES, MAX_RUNBOOK_BYTES, READ_SCOPE, RunbookChanged, RunbookMissing,
     RunbookReadError, RunbookSource, main, read_runbook,
 )
@@ -162,8 +162,8 @@ class GCSRunbookTest(unittest.TestCase):
         identity = object()
         with (
             patch.object(sys, "argv", ["gcs_runbooks", SOURCE.bucket, SOURCE.object_name]),
-            patch("enterpriseops_api.gcs_runbooks.google.auth.default", return_value=(identity, None)) as auth,
-            patch("enterpriseops_api.gcs_runbooks.AuthorizedSession", return_value=self.session) as session,
+            patch("enterpriseops_api.integrations.gcs_runbooks.google.auth.default", return_value=(identity, None)) as auth,
+            patch("enterpriseops_api.integrations.gcs_runbooks.AuthorizedSession", return_value=self.session) as session,
             redirect_stdout(output),
         ):
             main()

@@ -13,13 +13,13 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from enterpriseops_api.cloud_dispatch import (
+from enterpriseops_api.workflows.cloud_dispatch import (
     MAX_REPLACEMENTS, MAX_SCHEDULED_SCOPES, CloudTasksConfig, CloudTasksQueue, QueueUnavailable,
     dispatch_pending, main, reconcile_pending, scheduled_scopes,
 )
-from enterpriseops_api.seed import seed
-from enterpriseops_api.workflow_intake import RunScope, accept_task, claim_task, get_task_result
-from enterpriseops_api.workflow_worker import process_delivery
+from enterpriseops_api.simulation.seed import seed
+from enterpriseops_api.workflows.workflow_intake import RunScope, accept_task, claim_task, get_task_result
+from enterpriseops_api.workflows.workflow_worker import process_delivery
 from test_cloud_delivery import FixtureQueue, INVOKER, QUEUE, WORKER_URL, queue_response
 from test_workflow_delivery import DEPLOYMENT_READ
 from test_workflow_intake import ADMIN, DISPATCHER, POSTGRES_AVAILABLE, WORKER, temporary_postgres
@@ -39,7 +39,7 @@ class ScheduledScopesTest(unittest.TestCase):
     def test_scheduled_cli_cannot_override_the_deployment_scope(self):
         with (
             patch.object(sys, "argv", ["cloud_dispatch", "--scheduled", "--tenant", "other"]),
-            patch("enterpriseops_api.cloud_dispatch.google.auth.default") as credentials,
+            patch("enterpriseops_api.workflows.cloud_dispatch.google.auth.default") as credentials,
             redirect_stderr(StringIO()) as error,
             self.assertRaises(SystemExit) as stopped,
         ):
@@ -124,8 +124,8 @@ class CloudRecoveryTest(unittest.TestCase):
         with (
             patch.dict(os.environ, environment),
             patch.object(sys, "argv", ["cloud_dispatch", "--scheduled", "--limit", "1"]),
-            patch("enterpriseops_api.cloud_dispatch.google.auth.default", return_value=(object(), None)),
-            patch("enterpriseops_api.cloud_dispatch.AuthorizedSession") as session,
+            patch("enterpriseops_api.workflows.cloud_dispatch.google.auth.default", return_value=(object(), None)),
+            patch("enterpriseops_api.workflows.cloud_dispatch.AuthorizedSession") as session,
             redirect_stdout(StringIO()) as output,
         ):
             session.return_value.__enter__.return_value = self.remote.session

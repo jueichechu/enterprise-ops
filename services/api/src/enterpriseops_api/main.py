@@ -5,25 +5,25 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Response
 
-from .approval_api import create_approval_router
-from .deployments import DEFAULT_DATABASE, check_store, read_deployment
-from .identity_sessions import IdentityConfig, create_identity_session_router
-from .incident_delegations import create_delegation_router
-from .incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
-from .incident_mcp import create_incident_mcp_router
-from .evidence_summary import create_summary_router
-from .summary_cache import configured_cache
-from .summary_provider import SummaryProvider
-from .embeddings import SentenceEncoder
-from .investigation_search import create_search_router
-from .investigation_activity import create_investigation_activity_router
-from .models import DeploymentEvidence
-from .run_runbook import create_runbook_router
-from .gcs_runbooks import read_configured_runbook
-from .runbook_policy import Reader, RunbookPolicy, Sources, configured_runbooks
-from .readiness_delegations import create_readiness_delegation_router
-from .run_readiness import create_readiness_router
-from .run_deployment_evidence import create_run_deployment_router
+from enterpriseops_api.approvals.approval_api import create_approval_router
+from enterpriseops_api.simulation.deployments import DEFAULT_DATABASE, check_store, read_deployment
+from enterpriseops_api.auth.identity_sessions import IdentityConfig, create_identity_session_router
+from enterpriseops_api.incidents.incident_delegations import create_delegation_router
+from enterpriseops_api.integrations.incident_deployments import SOURCE_SETTING, DeploymentSources, configured_sources
+from enterpriseops_api.mcp.incident_mcp import create_incident_mcp_router
+from enterpriseops_api.inference.evidence_summary import create_summary_router
+from enterpriseops_api.inference.summary_cache import configured_cache
+from enterpriseops_api.inference.summary_provider import SummaryProvider
+from enterpriseops_api.retrieval.embeddings import SentenceEncoder
+from enterpriseops_api.retrieval.investigation_search import create_search_router
+from enterpriseops_api.incidents.investigation_activity import create_investigation_activity_router
+from enterpriseops_api.models import DeploymentEvidence
+from enterpriseops_api.incidents.run_runbook import create_runbook_router
+from enterpriseops_api.integrations.gcs_runbooks import read_configured_runbook
+from enterpriseops_api.incidents.runbook_policy import Reader, RunbookPolicy, Sources, configured_runbooks
+from enterpriseops_api.readiness.readiness_delegations import create_readiness_delegation_router
+from enterpriseops_api.readiness.run_readiness import create_readiness_router
+from enterpriseops_api.incidents.run_deployment_evidence import create_run_deployment_router
 
 CustomerId = Annotated[str, PathParam(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64)]
 IncidentId = Annotated[str, PathParam(pattern=r"^INC-[0-9]{1,12}$", max_length=16)]

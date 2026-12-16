@@ -33,6 +33,7 @@ The incident suite uses deterministic responses. The cost comparison uses provid
 | [services/supervisor](services/supervisor) | Delegation to scoped workflow specialists |
 | [services/incident](services/incident) | Checkpointed investigation and approval handoff |
 | [services/readiness](services/readiness) | Optional reviewer environment |
+| [packages](packages) | Shared tracing, service identity and readiness checks |
 | [evals](evals) | Labeled workloads, reproducible comparisons and recorded results |
 | [infra](infra) | Terraform for private deployment rehearsals |
 
@@ -48,3 +49,5 @@ npm --prefix apps/web run dev
 Open [localhost:3001](http://127.0.0.1:3001/). This mode uses browser-local state and recorded readiness reports. Reload to reset.
 
 For server-side state, follow the [visitor simulator setup](apps/web/DEMO.md). For sign-in, persistent approvals and worker verification, use the [local workflow guide](services/api/README.md#run-the-signed-in-local-demo).
+
+For the default local test suite, install uv, Python 3.11 and 3.14, and PostgreSQL 18 server tools. Run `make setup` and `make test` as a non-root user. See [Makefile](Makefile) for individual checks.

@@ -156,7 +156,7 @@ npm --prefix apps/web run build
 
 The versioned investigation schemas live in [the OpenAPI contract](../../apps/web/src/contracts/investigation.openapi.yaml). The frontend uses generated types from that contract.
 
-Run the evidence service tests after installing its requirements.
+Run `make setup-python` and `make test-python` from the repository root for the isolated runtimes. For API tests alone, run the following after `uv sync --locked` in `services/api`.
 
 The workflow intake tests use a disposable PostgreSQL cluster when `initdb` and `pg_ctl` are available under a non-root account.
 

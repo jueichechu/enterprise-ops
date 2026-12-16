@@ -17,6 +17,6 @@ Apply migration 0013 and the API grants for profiles, reports and `lock_readines
 
 ## SQL Server
 
-From `services/api`, install Microsoft ODBC Driver 18 and `optional/requirements-sqlserver.txt`. Seed an empty development database using [the SQL fixture](../api/examples/readiness/sqlserver-fixture.sql). Assign each table's reader role to a separate login with no write grants. Configure `ENTERPRISEOPS_SQLSERVER_HOST`, `ENTERPRISEOPS_SQLSERVER_USER` and `ENTERPRISEOPS_SQLSERVER_PASSWORD` privately. The host must match a trusted TLS certificate.
+From `services/api`, install Microsoft ODBC Driver 18 and run `uv sync --locked --extra sqlserver`. Seed an empty development database using [the SQL fixture](../api/examples/readiness/sqlserver-fixture.sql). Assign each table's reader role to a separate login with no write grants. Configure `ENTERPRISEOPS_SQLSERVER_HOST`, `ENTERPRISEOPS_SQLSERVER_USER` and `ENTERPRISEOPS_SQLSERVER_PASSWORD` privately. The host must match a trusted TLS certificate.
 
 Run `python -m enterpriseops_api.integrations.sqlserver_readiness examples/readiness/northstar.sqlserver.json` or use `contoso.sqlserver.json` with its own login. Use the same saved-stage flags as above. The timestamp column is UTC. Key counts cover the last two freshness windows. The sample times are relative to fixture creation.

@@ -3,7 +3,7 @@
 The local demo supports cosine search when PostgreSQL has the pgvector extension available. From the API Python environment in `services/api`, install the optional dependencies and download the pinned model files once. The encoder verifies both hashes and runs locally.
 
 ```sh
-python -m pip install -r optional/requirements-vector.txt
+uv sync --locked --extra vector --extra traces
 revision=751bff37182d3f1213fa05d7196b954e230abad9
 model_dir="$HOME/.cache/enterpriseops/models/$revision"
 mkdir -p "$model_dir"

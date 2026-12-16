@@ -53,7 +53,7 @@ resource "google_cloud_run_v2_job" "checkpoint_init" {
       }
       containers {
         image   = var.incident_runtime.specialist_image
-        command = ["python", "incident_runtime.py"]
+        command = ["python", "-m", "enterpriseops_incident.incident_runtime"]
         args    = ["setup", "--database", var.checkpoint_initializer.database, "--runtime-role", var.checkpoint_initializer.runtime_role]
         resources { limits = { cpu = "1", memory = "1Gi" } }
         env {

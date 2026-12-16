@@ -16,8 +16,8 @@ from enterpriseops_api.simulation.seed import seed
 from enterpriseops_api.simulation.simulator import publish_rollback
 from enterpriseops_api.inference.summary_cache import configured_cache
 from enterpriseops_api.inference.summary_provider import SummaryProvider
-from .__main__ import SCENARIOS, provision, provision_scenario, temporary_database
-from .incident_graph import observer_session
+from enterpriseops_demo.__main__ import SCENARIOS, provision, provision_scenario, temporary_database
+from enterpriseops_demo.incident_graph import observer_session
 
 
 def assign(dsn, run, proposal, proposer, group, provider=None):

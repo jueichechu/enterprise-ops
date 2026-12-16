@@ -16,7 +16,7 @@ from enterpriseops_api.main import create_app
 from enterpriseops_api.simulation.seed import seed
 from enterpriseops_api.inference.summary_provider import SummaryProvider
 from enterpriseops_demo.__main__ import SCENARIOS, provision, provision_scenario, temporary_database
-from enterpriseops_demo.evaluate_summaries import assign
+from enterpriseops_evals.evaluate_summaries import assign
 from enterpriseops_demo.incident_graph import session_token
 
 

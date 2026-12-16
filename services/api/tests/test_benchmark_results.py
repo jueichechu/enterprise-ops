@@ -3,18 +3,18 @@ import json
 from statistics import mean
 import unittest
 
-from enterpriseops_demo import benchmark_data as data
+from enterpriseops_evals import benchmark_data as data
 
 
 def records(suite):
-    return [json.loads(line) for line in (data.ROOT / f"{suite}.jsonl").read_text().splitlines()]
+    return [json.loads(line) for line in (data.RESULTS / f"{suite}.jsonl").read_text().splitlines()]
 
 
 class BenchmarkResults(unittest.TestCase):
     def test_paired_results_match_frozen_inputs(self):
         data.verify()
         cases, queries, documents = data.dataset()
-        summary = json.loads((data.ROOT / "results.json").read_text())
+        summary = json.loads((data.RESULTS / "results.json").read_text())
         for suite in ("baseline", "delegated", "react", "search"):
             self.assertEqual(summary[suite]["inputs"], data.signature())
         for suite in ("baseline", "delegated", "react"):

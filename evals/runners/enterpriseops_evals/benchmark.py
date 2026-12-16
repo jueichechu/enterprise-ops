@@ -21,9 +21,9 @@ from enterpriseops_api.main import create_app
 from enterpriseops_api.simulation.seed import seed
 from enterpriseops_api.retrieval.source_index import replace_sources
 from . import benchmark_data as data
-from .__main__ import API, free_port, provision, serve, temporary_database
+from enterpriseops_demo.__main__ import API, free_port, provision, serve, temporary_database
 from .evaluate_incidents import score_case
-from .incident_graph import initialize, session_token, specialist_service, supervisor_service
+from enterpriseops_demo.incident_graph import initialize, session_token, specialist_service, supervisor_service
 
 
 def interval(values, group_size):
@@ -94,7 +94,7 @@ def incidents(dsn, directory, encoder, args, baseline):
         api_env["ENTERPRISEOPS_SUMMARY_PROVIDER"] = "synthetic"
     rows = []
     with ExitStack() as stack:
-        stack.enter_context(serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.benchmark_data:create_app",
+        stack.enter_context(serve([sys.executable, "-m", "uvicorn", "enterpriseops_evals.benchmark_data:create_app",
                                    "--factory", "--no-access-log", "--port", str(port)], API, api_env, origin+"/health", Event()))
         if baseline:
             supervisor = stack.enter_context(baseline_service(args.supervisor_python, origin))

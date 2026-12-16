@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 
 from enterpriseops_api.retrieval.embeddings import MODEL_ID, SentenceEncoder
 from enterpriseops_api.main import create_app
-from .__main__ import provision, temporary_database
-from .incident_graph import session_token
-from .retrieval import CORPUS, sources
+from enterpriseops_demo.__main__ import provision, temporary_database
+from enterpriseops_demo.incident_graph import session_token
+from enterpriseops_demo.retrieval import CORPUS, sources
+from .benchmark_data import RESULTS
 
 
 def evaluate(model_dir=None):
@@ -60,7 +61,7 @@ def evaluate(model_dir=None):
             "queries": results}
 
     if encoder:
-        baseline = json.loads((CORPUS / "lexical-baseline.json").read_bytes())
+        baseline = json.loads((RESULTS / "lexical-baseline.json").read_bytes())
         if any(report[k] != baseline[k] for k in ("labels_sha256", "corpus_sha256", "query_count")):
             raise ValueError("The labels or corpus differ from the frozen lexical baseline.")
         for current, prior in zip(results, baseline["queries"], strict=True):

@@ -18,7 +18,7 @@ from psycopg.conninfo import make_conninfo
 
 from enterpriseops_api.simulation.seed import seed
 from enterpriseops_demo.__main__ import API, free_port, provision, serve, temporary_database
-from enterpriseops_demo.workflow_traces import collector
+from enterpriseops_evals.workflow_traces import collector
 from enterpriseops_demo.incident_graph import initialize, run_command, specialist_service
 
 

@@ -10,9 +10,11 @@ from contextlib import closing
 from enterpriseops_api.simulation.deployments import deployment_record_id
 from enterpriseops_api.integrations.gcs_runbooks import RunbookSource
 from enterpriseops_api.incidents.runbook_policy import RunbookPolicy
-from .runbooks import runbook_evidence
+from enterpriseops_demo.runbooks import runbook_evidence
 
-ROOT = Path(__file__).resolve().parents[2] / "examples/benchmark"
+ROOT = Path(__file__).resolve().parents[2]
+DATASETS = ROOT / "datasets"
+RESULTS = ROOT / "results"
 TENANTS = {"northstar": "northstar-commerce", "contoso": "contoso-retail"}
 OUTCOMES = {
     "change_a": ("approved", "resolved", "simulator_recovery_verified", "verified", 2, True),
@@ -26,7 +28,7 @@ def dataset():
     cases, queries, documents = [], [], {}
     for name, tenant in TENANTS.items():
         documents[tenant] = []
-        with (ROOT / f"{name}.csv").open(encoding="utf-8", newline="") as file:
+        with (DATASETS / f"{name}.csv").open(encoding="utf-8", newline="") as file:
             for row in csv.DictReader(file):
                 service = row["service"]
                 refs = []
@@ -56,7 +58,7 @@ def signature():
 
 
 def verify():
-    if signature() != (ROOT / "v1.sha256").read_text().strip():
+    if signature() != (DATASETS / "v1.sha256").read_text().strip():
         raise ValueError("Frozen benchmark inputs have changed.")
 
 

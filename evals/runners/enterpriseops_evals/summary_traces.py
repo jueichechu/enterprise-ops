@@ -11,7 +11,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 import requests
 
-from .__main__ import SCENARIOS
+from enterpriseops_demo.__main__ import SCENARIOS
 from .measure_summaries import MODEL
 
 HOST = "https://api.smith.langchain.com"

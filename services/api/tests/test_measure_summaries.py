@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx2 as httpx
 
-from enterpriseops_demo.measure_summaries import Measurement, run_comparison
+from enterpriseops_evals.measure_summaries import Measurement, run_comparison
 
 
 @unittest.skipUnless(which("pg_ctl") and which("initdb") and os.geteuid() != 0, "requires local PostgreSQL")
@@ -50,7 +50,7 @@ class ComparisonFailure(unittest.TestCase):
             self.assertEqual(bodies[0], bodies[1])
 
     def test_gemini_comparison_accounts_for_cache_hits(self):
-        from enterpriseops_demo.measure_summaries import MODEL
+        from enterpriseops_evals.measure_summaries import MODEL
 
         provider = Measurement("gemini", f"models/{MODEL}", bearer="fixture-key")
         calls = []
@@ -72,7 +72,7 @@ class ComparisonFailure(unittest.TestCase):
             })
 
         with TemporaryDirectory() as tmp, patch.object(httpx.AsyncClient, "post", post), \
-                patch("enterpriseops_demo.measure_summaries.sleep") as pause:
+                patch("enterpriseops_evals.measure_summaries.sleep") as pause:
             output = Path(tmp) / "comparison.json"
             report = run_comparison(provider, cache, output)
             self.assertEqual(len(calls), 13)

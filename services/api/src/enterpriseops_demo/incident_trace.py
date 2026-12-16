@@ -23,7 +23,7 @@ from .incident_graph import initialize, run_command, session_token, specialist_s
 def gemini_app():
     """Loopback-only rehearsal factory. Only the API process receives the provider key."""
     from enterpriseops_api.main import create_app
-    from .measure_summaries import Measurement, MODEL
+    from enterpriseops_evals.measure_summaries import Measurement, MODEL
     from .runbooks import demo_policy
     policy = demo_policy(changed=True)
 

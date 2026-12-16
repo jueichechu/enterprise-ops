@@ -35,14 +35,14 @@ flowchart TD
     Worker --> Simulator["Isolated release simulator"]
 ```
 
-The diagram shows component relationships across separately exercised configurations. The public website runs independently. The [deployment rehearsal](../services/api/examples/incidents/private-rehearsal.json) used Vertex AI. The [multi-turn recording](../apps/web/src/app/runs/recorded-decisions.json) used the Gemini Developer API with local services.
+The diagram shows component relationships across separately exercised configurations. The public website runs independently. The [deployment rehearsal](../evals/results/private-rehearsal.json) used Vertex AI. The [multi-turn recording](../apps/web/src/app/runs/recorded-decisions.json) used the Gemini Developer API with local services.
 
 ## Why these boundaries
 
 - **State.** PostgreSQL transactions bind a proposal version, human decision, queued work and execution receipts. The specialist can resume a checkpoint but cannot grant permission to execute. Redis holds expiring references to authorized results.
 - **Delegation.** The direct and delegated baselines both completed 111 of 120 tasks. The specialist adds process overhead and supports checkpoint recovery. The optional readiness reviewer matched the rule-based checks on three profiles.
 - **Retrieval.** The API restricts lexical and vector retrieval to assigned sources. Results carry source versions so the API can recheck citations after evidence changes.
-- **Observability.** OpenTelemetry records execution metadata. The optional LangSmith export reconciles summary token counts without exporting evidence text. [Evaluation methodology](../services/api/examples/benchmark/README.md)
+- **Observability.** OpenTelemetry records execution metadata. The optional LangSmith export reconciles summary token counts without exporting evidence text. [Evaluation methodology](../evals/README.md)
 
 ## Deployment
 

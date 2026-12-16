@@ -255,6 +255,11 @@ vector = [
     { name = "tokenizers" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "enterpriseops-evals" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = "==0.165.0" },
@@ -276,6 +281,14 @@ requires-dist = [
     { name = "uvicorn", specifier = "==0.54.0" },
 ]
 provides-extras = ["sqlserver", "traces", "vector"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "enterpriseops-evals", editable = "../../evals" }]
+
+[[package]]
+name = "enterpriseops-evals"
+version = "0.1.0"
+source = { editable = "../../evals" }
 
 [[package]]
 name = "fastapi"

@@ -28,3 +28,9 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = ["enterpriseops_api", "enterpriseops_demo"]
+
+[dependency-groups]
+dev = ["enterpriseops-evals"]
+
+[tool.uv.sources]
+enterpriseops-evals = { path = "../../evals", editable = true }

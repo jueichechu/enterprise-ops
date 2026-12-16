@@ -10,12 +10,12 @@ mkdir -p "$model_dir"
 base="https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/$revision"
 curl -fL "$base/tokenizer.json" -o "$model_dir/tokenizer.json"
 curl -fL "$base/onnx/model_quantized.onnx" -o "$model_dir/model_quantized.onnx"
-python -m enterpriseops_demo.evaluate_search --embedding-dir "$model_dir"
+python -m enterpriseops_evals.evaluate_search --embedding-dir "$model_dir"
 ```
 
 Start `python -m enterpriseops_demo --embedding-dir "$model_dir"` and choose **Meaning** in the investigation search. The index embeds the title and body of each assigned source as one sequence, up to 256 tokens. Each result carries its source reference and version. A missing or stale embedding makes vector search unavailable for that investigation until its index is rebuilt.
 
-The [matched evaluation](../examples/retrieval/vector-baseline.json) includes both rankings' recall for every query. Each tenant has nine eligible synthetic sources and eight queries. Exact cosine ranking returns the five nearest sources even for a weak match.
+The [matched evaluation](../../../evals/results/vector-baseline.json) includes both rankings' recall for every query. Each tenant has nine eligible synthetic sources and eight queries. Exact cosine ranking returns the five nearest sources even for a weak match.
 
 ## Refresh assigned sources
 

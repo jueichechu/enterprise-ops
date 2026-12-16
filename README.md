@@ -2,7 +2,7 @@
 
 Investigate a failed deployment, review the evidence behind a rollback, and check whether a customer’s data is ready for integration.
 
-[Open the application](https://enterpriseops-demo-309016891239.us-west1.run.app) · [Architecture](architecture/README.md) · [Evaluation results](services/api/examples/benchmark/README.md) · [Run locally](#run-locally)
+[Open the application](https://enterpriseops-demo-309016891239.us-west1.run.app) · [Architecture](architecture/README.md) · [Evaluation results](evals/README.md) · [Run locally](#run-locally)
 
 ![Contoso checkout incident, proposed rollback and failed readiness checks](architecture/overview.png)
 
@@ -17,10 +17,10 @@ The public application uses fictional customers and synthetic records. Changes a
 
 | Workload | Result |
 | --- | --- |
-| [120 local incident cases](services/api/examples/benchmark/results.json) | 111 completed (92.5%). Nine missed a required citation. |
-| [200 labeled queries](services/api/examples/benchmark/results.json) | Mean Recall@5 rose from 0.6875 with keywords to 0.9525 with vectors. |
-| [Checkpoint pruning](services/api/examples/benchmark/state-pruning.json) | 40.5% fewer checkpoint row bytes with the same outcomes and citations. |
-| [Five release summaries per configuration](services/api/examples/incidents/gemini-summary-costs.json) | Two cache hits reduced estimated inference cost by 39.4% against baseline with compact prompts and Redis. |
+| [120 local incident cases](evals/results/results.json) | 111 completed (92.5%). Nine missed a required citation. |
+| [200 labeled queries](evals/results/results.json) | Mean Recall@5 rose from 0.6875 with keywords to 0.9525 with vectors. |
+| [Checkpoint pruning](evals/results/state-pruning.json) | 40.5% fewer checkpoint row bytes with the same outcomes and citations. |
+| [Five release summaries per configuration](evals/results/gemini-summary-costs.json) | Two cache hits reduced estimated inference cost by 39.4% against baseline with compact prompts and Redis. |
 
 The incident suite uses deterministic responses. The cost comparison uses provider-reported tokens at published prices and excludes hosting. Compaction alone raised estimated cost by 0.46%.
 
@@ -33,6 +33,7 @@ The incident suite uses deterministic responses. The cost comparison uses provid
 | [services/supervisor](services/supervisor) | Delegation to scoped workflow specialists |
 | [services/incident](services/incident) | Checkpointed investigation and approval handoff |
 | [services/readiness](services/readiness) | Optional reviewer environment |
+| [evals](evals) | Labeled workloads, reproducible comparisons and recorded results |
 | [infra](infra) | Terraform for private deployment rehearsals |
 
 ## Run locally

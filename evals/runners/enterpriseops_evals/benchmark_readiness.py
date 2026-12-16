@@ -18,9 +18,9 @@ import requests
 from enterpriseops_api.integrations.bigquery_readiness import Contract, Metadata, assess
 from enterpriseops_api.readiness.readiness_stages import record_profile
 from enterpriseops_api.simulation.seed import seed
-from .__main__ import API, assign_readiness, free_port, provision, serve, temporary_database
+from enterpriseops_demo.__main__ import API, assign_readiness, free_port, provision, serve, temporary_database
 from .benchmark import baseline_service
-from .incident_graph import supervisor_service
+from enterpriseops_demo.incident_graph import supervisor_service
 
 
 def profiles(runs):

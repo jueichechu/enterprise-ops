@@ -16,9 +16,9 @@ import requests
 from enterpriseops_api.retrieval.embeddings import MODEL_ID, SentenceEncoder
 from enterpriseops_api.simulation.seed import seed
 from enterpriseops_api.simulation.simulator import publish_rollback
-from .__main__ import API, SCENARIOS, Scenario, free_port, provision, provision_scenario, run_pending_rollbacks, serve, temporary_database
-from .incident_graph import initialize, observer_session, session_token, specialist_service, supervisor_service
-from .retrieval import index_sources, sources
+from enterpriseops_demo.__main__ import API, SCENARIOS, Scenario, free_port, provision, provision_scenario, run_pending_rollbacks, serve, temporary_database
+from enterpriseops_demo.incident_graph import initialize, observer_session, session_token, specialist_service, supervisor_service
+from enterpriseops_demo.retrieval import index_sources, sources
 from . import benchmark_data
 from enterpriseops_api.incidents.runbook_policy import runbook_reference
 from enterpriseops_api.retrieval.source_index import replace_sources
@@ -130,7 +130,7 @@ def score_case(label, dsn, origin, supervisor, ledger, encoder, observed_calls=N
 
 
 def evaluate(runtime, supervisor_python, model_dir, trace_output=None, fixture_summary=False):
-    raw = (API / "examples/incidents/cases.json").read_bytes()
+    raw = (benchmark_data.DATASETS / "cases.json").read_bytes()
     labels = json.loads(raw)
     encoder = SentenceEncoder(model_dir) if model_dir else None
     results = []

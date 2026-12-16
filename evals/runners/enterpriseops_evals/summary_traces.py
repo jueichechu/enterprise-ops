@@ -1,6 +1,8 @@
 """Export only measured summary timing, opaque receipt IDs and token counters to LangSmith US."""
 import argparse
+from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -68,29 +70,83 @@ def encode(report):
     return request.SerializeToString(), expected
 
 
-def verify(session, project, expected):
+def _items(fetch):
+    seen = set()
+    cursor = None
+    while True:
+        response = fetch({"cursor": cursor} if cursor else {})
+        response.raise_for_status()
+        page = response.json()
+        if not isinstance(page, dict) or not isinstance(page.get("items"), list):
+            raise ValueError("Invalid LangSmith page.")
+        for item in page["items"]:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid LangSmith item.")
+            yield item
+        cursor = page.get("next_cursor")
+        if cursor is None:
+            return
+        if not isinstance(cursor, str) or not cursor or cursor in seen:
+            raise ValueError("Invalid LangSmith cursor.")
+        seen.add(cursor)
+
+
+def _read_usage(session, project, expected, window):
+    projects = _items(lambda page: session.get(
+        HOST + "/api/v2/sessions", params={"name": project, **page}, timeout=10))
+    ids = [str(UUID(p["id"])) for p in projects if p.get("name") == project]
+    if not ids:
+        return {}
+    query = {
+        "project_ids": ids, "page_size": 100, **window,
+        "selects": ["ID", "METADATA", "PROMPT_TOKENS", "COMPLETION_TOKENS"],
+    }
+    runs = _items(lambda page: session.post(
+        HOST + "/api/v2/runs/query", json={**query, **page}, timeout=10))
+    found = {}
+    for run in runs:
+        metadata = run.get("metadata")
+        if metadata is None:
+            continue
+        if not isinstance(metadata, dict):
+            raise ValueError("Invalid LangSmith run metadata.")
+        key = metadata.get("receipt")
+        if not isinstance(key, str) or key not in expected:
+            continue
+        # Cache hits are chain spans without token attributes.
+        usage = tuple(0 if value is None else value for value in
+                      (run.get("prompt_tokens"), run.get("completion_tokens")))
+        if any(type(n) is not int or n < 0 for n in usage):
+            raise ValueError("Invalid LangSmith token count.")
+        if key in found and found[key] != usage:
+            raise ValueError("Conflicting LangSmith receipt usage.")
+        found[key] = usage
+        if found == expected:
+            break
+    return found
+
+
+def verify(session, project, expected, report):
+    # SmithDB defaults to the last day. Include older replays and timestamp rounding.
+    starts = [row["start_ns"] // 1_000_000_000 for v in report["variants"] for row in v["requests"]]
+    window = {
+        "min_start_time": datetime.fromtimestamp(min(starts) - 1, UTC).isoformat(),
+        "max_start_time": datetime.fromtimestamp(max(starts) + 1, UTC).isoformat(),
+    }
     for delay in (1, 2, 4, 8):
         time.sleep(delay)
-        response = session.get(HOST + "/api/v1/sessions", params={"name": project}, timeout=10)
-        response.raise_for_status()
-        ids = [p["id"] for p in response.json() if p["name"] == project]
-        if not ids:
+        try:
+            found = _read_usage(session, project, expected, window)
+        except requests.HTTPError as exc:
+            if delay == 8 or exc.response.status_code not in (429, 500, 502, 503, 504):
+                raise
             continue
-        response = session.post(HOST + "/api/v1/runs/query", json={
-            "session": ids, "limit": 100, "select": ["extra", "prompt_tokens", "completion_tokens"],
-        }, timeout=10)
-        response.raise_for_status()
-        found = {}
-        for run in response.json()["runs"]:
-            key = (run.get("extra") or {}).get("metadata", {}).get("receipt")
-            if key in expected:
-                found[key] = (run.get("prompt_tokens") or 0, run.get("completion_tokens") or 0)
         if found == expected:
             return
-    raise RuntimeError(f"Read back {len(found) if ids else 0} receipts without a full usage match.")
+    raise RuntimeError(f"Read back {len(found)} receipts without a full usage match.")
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("--verify-only", action="store_true")
@@ -104,11 +160,17 @@ if __name__ == "__main__":
         session.trust_env = False
         session.max_redirects = 0
         session.headers["x-api-key"] = sys.stdin.readline().strip()
+        if workspace := os.getenv("LANGSMITH_WORKSPACE_ID"):
+            session.headers["X-Tenant-Id"] = str(UUID(workspace))
         if not args.verify_only:
             response = session.post(HOST + "/otel/v1/traces", data=body, timeout=15,
                                     headers={"Content-Type": "application/x-protobuf", "Langsmith-Project": project})
             response.raise_for_status()
             if response.content and ExportTraceServiceResponse.FromString(response.content).partial_success.rejected_spans:
                 raise RuntimeError("Partial trace rejection.")
-        verify(session, project, expected)
+        verify(session, project, expected, report)
         print(f"{project}: {len(expected)} receipts verified")
+
+
+if __name__ == "__main__":
+    main()

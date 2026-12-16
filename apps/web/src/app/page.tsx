@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { IconArrowRight, IconCircle, IconCircleCheckFilled, IconCircleMinus, IconCircleX } from "@tabler/icons-react";
 import type { RunStatus } from "@/contracts/investigation";
-import { ReviewAction } from "@/components/approval";
+import { ReviewAction } from "@/features/incidents/approval";
 import { useWorkspace } from "@/components/workspace";
 import { formatDate, StateMark, StatusLabel, VersionChange } from "@/components/workflow-ui";
 import { isRunning } from "@/lib/simulation";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useWorkspace } from "@/components/workspace";
-import { ReadinessReport } from "@/components/readiness-report";
+import { ReadinessReport } from "@/features/readiness/readiness-report";
 import reports from "./sample-reports.json";
 
 export default function ReadinessPage() {

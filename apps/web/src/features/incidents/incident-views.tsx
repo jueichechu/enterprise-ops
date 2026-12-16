@@ -4,8 +4,8 @@ import Link from "next/link";
 import { IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import recordings from "@/app/runs/recorded-decisions.json";
-import { useWorkspace } from "./workspace";
-import { Activity, formatDate, StatusLabel, statusLabels } from "./workflow-ui";
+import { useWorkspace } from "@/components/workspace";
+import { Activity, formatDate, StatusLabel, statusLabels } from "@/components/workflow-ui";
 
 export function IncidentQueue({ children }: { children?: ReactNode }) {
   const { scenario } = useWorkspace();

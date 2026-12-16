@@ -1,4 +1,4 @@
-import { StateMark } from "./workflow-ui";
+import { StateMark } from "@/components/workflow-ui";
 import type { SavedReadinessReport } from "@/lib/run-approvals";
 
 function checkLabel(check: string) {

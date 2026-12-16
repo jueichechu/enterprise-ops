@@ -9,9 +9,9 @@ import { useId, useState, type KeyboardEvent } from "react";
 import type { Evidence } from "@/contracts/investigation";
 import type { ScenarioState } from "@/lib/simulation";
 import { ReviewAction } from "./approval";
-import { Dialog } from "./dialog";
-import { useWorkspace } from "./workspace";
-import { Activity, formatDate, StatusLabel, verificationLabels, VersionChange } from "./workflow-ui";
+import { Dialog } from "@/components/dialog";
+import { useWorkspace } from "@/components/workspace";
+import { Activity, formatDate, StatusLabel, verificationLabels, VersionChange } from "@/components/workflow-ui";
 
 const evidenceIcons = { deployment: IconCode, logs: IconFileText, runbook: IconBook };
 

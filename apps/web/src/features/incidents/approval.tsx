@@ -5,9 +5,9 @@ import { IconLoader2, IconShieldCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import type { Approval } from "@/contracts/investigation";
 import { hasProposalEvidence, isRunning } from "@/lib/simulation";
-import { Dialog } from "./dialog";
-import { useWorkspace } from "./workspace";
-import { StateMark, StatusLabel, statusLabels, VersionChange } from "./workflow-ui";
+import { Dialog } from "@/components/dialog";
+import { useWorkspace } from "@/components/workspace";
+import { StateMark, StatusLabel, statusLabels, VersionChange } from "@/components/workflow-ui";
 
 export function ReviewAction({ resetOnOutcome = false }: { resetOnOutcome?: boolean }) {
   const { scenario, recordDecision, resetScenario, demo, busy: saving, error } = useWorkspace();

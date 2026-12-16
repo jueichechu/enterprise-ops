@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
-import { ReadinessReport } from "@/components/readiness-report";
+import { ReadinessReport } from "@/features/readiness/readiness-report";
 import { approvalCookie, approvalPath, readRunReadiness } from "@/lib/run-approvals";
 
 export default async function SavedReadiness({ params }: { params: Promise<{ runId: string; actionId: string }> }) {

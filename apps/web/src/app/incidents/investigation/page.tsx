@@ -1,4 +1,4 @@
-import { InvestigationPage } from "@/components/investigation";
+import { InvestigationPage } from "@/features/incidents/investigation";
 
 export default function Page() {
   return <InvestigationPage />;

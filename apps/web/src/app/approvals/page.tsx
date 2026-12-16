@@ -1,4 +1,4 @@
-import { ApprovalPage } from "@/components/approval";
+import { ApprovalPage } from "@/features/incidents/approval";
 
 export default function Page() {
   return <ApprovalPage />;

@@ -3,5 +3,13 @@ name = "enterpriseops-readiness"
 version = "0.1.0"
 requires-python = "==3.11.*"
 dependencies = [
+    "enterpriseops-shared==0.1.0",
     "crewai==1.15.44",
 ]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+enterpriseops-shared = { path = "../../packages/enterpriseops-shared", editable = true }

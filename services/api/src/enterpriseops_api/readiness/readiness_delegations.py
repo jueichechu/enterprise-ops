@@ -5,7 +5,7 @@ from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from enterpriseops_api.approvals.approval_api import Credential, _session, approval_error
-from enterpriseops_api.readiness.readiness_review import findings
+from enterpriseops_shared.readiness import findings
 from enterpriseops_api.readiness.readiness_stages import ReviewResult, profile_hash
 from enterpriseops_api.readiness.run_readiness import insert_report
 

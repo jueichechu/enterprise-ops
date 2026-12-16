@@ -7,7 +7,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 import psycopg
 from psycopg.rows import dict_row
 
-from incident_runtime import incident_graph
+from enterpriseops_incident.incident_runtime import incident_graph
 
 
 def measure(conn, threads):

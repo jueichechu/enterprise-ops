@@ -141,7 +141,7 @@ def evaluate(runtime, supervisor_python, model_dir, trace_output=None, fixture_s
         seed(ledger)
         port = free_port()
         origin = f"http://127.0.0.1:{port}"
-        cli, env = initialize(runtime, API.parent / "incident/incident_runtime.py", origin, dsn)
+        cli, env = initialize(runtime, origin, dsn)
         api_env = {k: v for k, v in env.items() if not k.startswith("ENTERPRISEOPS_")}
         api_env.update(ENTERPRISEOPS_APPROVALS_DSN=dsn("demo_review"), ENTERPRISEOPS_EVIDENCE_DB=str(ledger))
         if fixture_summary:

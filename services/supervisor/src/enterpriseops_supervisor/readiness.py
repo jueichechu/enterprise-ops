@@ -2,12 +2,11 @@
 import asyncio
 import json
 import os
-from pathlib import Path
 
 import httpx
 
-from workflow_tracing import span
-from supervisor import outbound_auth, run_delegation, validate_origin
+from enterpriseops_shared.tracing import span
+from enterpriseops_supervisor.supervisor import outbound_auth, run_delegation, validate_origin
 
 
 async def review_assessment(run_id, action_id, assessment_id, token, interpreter):
@@ -24,14 +23,11 @@ async def review_assessment(run_id, action_id, assessment_id, token, interpreter
                 raise ValueError("Readiness assignment mismatch.")
             if work["report"] is not None:
                 return work["report"]
-            program = Path(__file__).with_name("readiness_review.py")
-            if not program.is_file():
-                program = Path(__file__).resolve().parents[1] / "api/src/enterpriseops_api/readiness/readiness_review.py"
             env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
             env.update(CREWAI_DISABLE_TELEMETRY="true", OTEL_SDK_DISABLED="true", CREWAI_TRACING_ENABLED="false")
             with span("readiness.review"):
                 child = await asyncio.create_subprocess_exec(
-                    interpreter, str(program), env=env, stdin=asyncio.subprocess.PIPE,
+                    interpreter, "-m", "enterpriseops_readiness", env=env, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
                 try:
                     output, _ = await asyncio.wait_for(child.communicate(json.dumps(work["profile"]).encode()), timeout=30)

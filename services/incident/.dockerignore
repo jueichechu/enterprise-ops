@@ -1,9 +1,0 @@
-**
-!Dockerfile
-!requirements.txt
-!incident_runtime.py
-!service.py
-!cloud_identity.py
-!observe.py
-!workflow_tracing.py
-!assigned_tool.py

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import httpx
 from langgraph.checkpoint.memory import InMemorySaver
 
-from incident_runtime import decision_trace, incident_graph
+from enterpriseops_incident.incident_runtime import decision_trace, incident_graph
 
 
 class DecisionRecovery(unittest.TestCase):
@@ -27,7 +27,7 @@ class DecisionRecovery(unittest.TestCase):
         config = {"configurable": {"thread_id": "test"}}
         with httpx.Client(base_url="http://localhost", transport=httpx.MockTransport(view)) as client, \
                 patch.dict(os.environ, ENTERPRISEOPS_INCIDENT_TOOL_CHOICE="1", ENTERPRISEOPS_PRUNE_STATE="1"), \
-                patch("incident_runtime.observe_tool", choose):
+                patch("enterpriseops_incident.incident_runtime.observe_tool", choose):
             graph = incident_graph(client, "/proposal", "current", saver)
             with self.assertRaises(httpx.ReadTimeout):
                 graph.invoke({"status": "started", "events": []}, config)

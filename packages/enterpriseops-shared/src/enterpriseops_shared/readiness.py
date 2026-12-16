@@ -1,6 +1,4 @@
 """Review aggregate source checks. Raw source rows are never needed here."""
-import json
-import sys
 
 
 def findings(profile):
@@ -22,19 +20,3 @@ def findings(profile):
             target.append({"check": check, "action": remedies[status]})
     return {"status": "blocked" if defects else "incomplete" if incomplete else "ready",
             "actions": defects + incomplete}
-
-
-if __name__ == "__main__":
-    from contextlib import redirect_stdout
-    from crewai.flow.flow import Flow, start
-
-    profile = json.load(sys.stdin)
-
-    class ReviewFlow(Flow):
-        @start()
-        def review_profile(self):
-            return findings(profile)
-
-    with redirect_stdout(sys.stderr):
-        result = ReviewFlow(tracing=False).kickoff()
-    print(json.dumps(result))

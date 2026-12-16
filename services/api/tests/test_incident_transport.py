@@ -67,7 +67,7 @@ class TransportTest(unittest.TestCase):
             seed(ledger)
             port = free_port()
             origin = f"http://127.0.0.1:{port}"
-            cli, env = initialize(os.environ["EOPS_TEST_RUNTIME"], API.parent / "incident" / "incident_runtime.py", origin, dsn)
+            cli, env = initialize(os.environ["EOPS_TEST_RUNTIME"], origin, dsn)
             api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger)}
             with serve([sys.executable, "-m", "uvicorn", "enterpriseops_demo.runbooks:create_app", "--factory",
                         "--port", str(port), "--no-access-log"], API, api_env, origin + "/health", Event()):
@@ -108,8 +108,8 @@ class TransportTest(unittest.TestCase):
                     supervisor = f"http://127.0.0.1:{port}"
                     supervisor_env = {k: v for k, v in env.items() if k != "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN"}
                     supervisor_env.update(ENTERPRISEOPS_SPECIALIST_URL=url, ENTERPRISEOPS_SPECIALIST_KEY=key)
-                    with serve([os.environ["EOPS_TEST_SUPERVISOR"], "-m", "uvicorn", "service:from_environment",
-                                "--factory", "--port", str(port), "--no-access-log"], API.parent / "supervisor",
+                    with serve([os.environ["EOPS_TEST_SUPERVISOR"], "-m", "uvicorn", "enterpriseops_supervisor.service:from_environment",
+                                "--factory", "--port", str(port), "--no-access-log"], API,
                                supervisor_env, supervisor + "/health", Event()):
                         observation = f"{supervisor}/runs/{run.scope.run_id}/actions/{run.action_id}/observations/{trace['operation_id']}"
                         self.assertEqual(requests.post(observation, timeout=5).status_code, 401)

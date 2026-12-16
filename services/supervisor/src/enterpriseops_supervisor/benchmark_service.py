@@ -6,8 +6,8 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from supervisor import run_delegation
-from enterpriseops_api.readiness.readiness_review import findings
+from enterpriseops_supervisor.supervisor import run_delegation
+from enterpriseops_shared.readiness import findings
 
 
 async def compare(request):

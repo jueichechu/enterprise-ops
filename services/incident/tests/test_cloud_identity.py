@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-import cloud_identity
+from enterpriseops_shared import cloud_identity
 
 
 class IdentityTest(unittest.TestCase):

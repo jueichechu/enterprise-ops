@@ -11,9 +11,9 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from workflow_tracing import span, trace
-from assigned_tool import MAX_STEPS, observe_tool
-from cloud_identity import runtime_auth
+from enterpriseops_shared.tracing import span, trace
+from enterpriseops_incident.assigned_tool import MAX_STEPS, observe_tool
+from enterpriseops_shared.cloud_identity import runtime_auth
 
 import httpx
 from langgraph.checkpoint.postgres import PostgresSaver

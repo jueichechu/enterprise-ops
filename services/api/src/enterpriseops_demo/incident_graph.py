@@ -15,7 +15,7 @@ from psycopg.conninfo import make_conninfo
 from .identity import ISSUER
 
 
-def initialize(python, runtime_script, origin, dsn):
+def initialize(python, origin, dsn):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
     with psycopg.connect(dsn("demo_admin"), autocommit=True) as admin:
         admin.execute("CREATE ROLE demo_graph LOGIN")
@@ -23,7 +23,7 @@ def initialize(python, runtime_script, origin, dsn):
         admin.execute("CREATE DATABASE incident_checkpoints OWNER demo_checkpoint_owner")
     graph_env = env | {"ENTERPRISEOPS_API_URL": origin, "ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN":
                        make_conninfo(dsn("demo_graph"), dbname="incident_checkpoints")}
-    cli = [str(python), str(runtime_script)]
+    cli = [str(python), "-m", "enterpriseops_incident.incident_runtime"]
     owner_env = env | {"ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN":
                        make_conninfo(dsn("demo_checkpoint_owner"), dbname="incident_checkpoints")}
     subprocess.run([*cli, "setup", "--database", "incident_checkpoints", "--runtime-role", "demo_graph"],
@@ -50,8 +50,8 @@ def specialist_service(cli, graph_env):
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
     key = token_urlsafe(32)
-    with serve([cli[0], "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
-                "--host", "127.0.0.1", "--no-access-log"], Path(cli[1]).parent,
+    with serve([cli[0], "-m", "uvicorn", "enterpriseops_incident.service:from_environment", "--factory", "--port", str(port),
+                "--host", "127.0.0.1", "--no-access-log"], Path.cwd(),
                graph_env | {"ENTERPRISEOPS_SPECIALIST_KEY": key}, origin + "/health", Event()):
         yield origin, key
 
@@ -70,8 +70,8 @@ def supervisor_service(python, api_origin, specialist=None, reviewer_python=None
         env.update(ENTERPRISEOPS_SPECIALIST_URL=specialist[0], ENTERPRISEOPS_SPECIALIST_KEY=specialist[1])
     if reviewer_python:
         env["ENTERPRISEOPS_READINESS_PYTHON"] = str(Path(reviewer_python).absolute())
-    with serve([str(Path(python).absolute()), "-m", "uvicorn", "service:from_environment", "--factory", "--port", str(port),
-                "--host", "127.0.0.1", "--no-access-log"], Path(__file__).resolve().parents[3] / "supervisor",
+    with serve([str(Path(python).absolute()), "-m", "uvicorn", "enterpriseops_supervisor.service:from_environment", "--factory", "--port", str(port),
+                "--host", "127.0.0.1", "--no-access-log"], Path.cwd(),
                env, origin + "/health", Event()):
         yield origin
 
@@ -111,12 +111,11 @@ def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, speciali
     if supervisor_url:
         caller = {k: v for k, v in graph_env.items() if not k.startswith("ENTERPRISEOPS_")}
         caller.update(ENTERPRISEOPS_SUPERVISOR_URL=supervisor_url, ENTERPRISEOPS_REVIEW_TOKEN=token)
-        command[1] = str(Path(cli[1]).with_name("observe.py"))
+        command[2] = "enterpriseops_incident.observe"
         return [*command, "--operation-id", str(uuid4())], caller
     if supervisor_python:
-        program = Path(cli[1]).parents[1] / "supervisor" / "supervisor.py"
         transport = ["--specialist-url", specialist[0]] if specialist else ["--runtime-python", cli[0]]
-        command = [str(supervisor_python), str(program), *command[2:], *transport,
+        command = [str(supervisor_python), "-m", "enterpriseops_supervisor.supervisor", *command[3:], *transport,
                    "--operation-id", str(uuid4())]
     session_env = graph_env | {"ENTERPRISEOPS_REVIEW_TOKEN": token}
 
@@ -127,8 +126,8 @@ def run_command(cli, graph_env, run, dsn, mode, supervisor_python=None, speciali
 
 
 @contextmanager
-def watch_runs(python, runtime_script, origin, dsn, runs, supervisor_python=None, *, fixture_summary=False, fixture_tool=False):
-    cli, env = initialize(python, runtime_script, origin, dsn)
+def watch_runs(python, origin, dsn, runs, supervisor_python=None, *, fixture_summary=False, fixture_tool=False):
+    cli, env = initialize(python, origin, dsn)
     if fixture_tool:
         env["ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"] = "1"
     if fixture_summary:

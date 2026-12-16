@@ -1,0 +1,11 @@
+**
+!packages/
+packages/**
+!packages/enterpriseops-shared/src/enterpriseops_shared/*.py
+!services/
+services/**
+!services/api/requirements.txt
+!services/api/src/**/*.py
+!services/api/src/enterpriseops_api/simulation/deployments.json
+!services/api/src/enterpriseops_demo/grants.sql
+!services/api/migrations/*.sql

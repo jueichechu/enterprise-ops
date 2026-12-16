@@ -228,6 +228,7 @@ name = "enterpriseops-api"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "enterpriseops-shared" },
     { name = "fastapi" },
     { name = "google-auth", extra = ["requests"] },
     { name = "google-crc32c" },
@@ -262,6 +263,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "enterpriseops-shared", editable = "../../packages/enterpriseops-shared" },
     { name = "fastapi", specifier = "==0.165.0" },
     { name = "google-auth", extras = ["requests"], specifier = "==2.63.1" },
     { name = "google-crc32c", specifier = "==1.9.1" },
@@ -289,6 +291,18 @@ dev = [{ name = "enterpriseops-evals", editable = "../../evals" }]
 name = "enterpriseops-evals"
 version = "0.1.0"
 source = { editable = "../../evals" }
+
+[[package]]
+name = "enterpriseops-shared"
+version = "0.1.0"
+source = { editable = "../../packages/enterpriseops-shared" }
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", marker = "extra == 'transport'", specifier = ">=0.28,<1" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'transport'", specifier = ">=1.45,<2" },
+]
+provides-extras = ["transport"]
 
 [[package]]
 name = "fastapi"

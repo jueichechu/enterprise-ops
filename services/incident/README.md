@@ -1,6 +1,6 @@
 # Incident runtime
 
-Use Python 3.11 and install `requirements.txt` in a separate virtual environment. From `services/api`, run the local walkthrough with the API environment:
+Run `uv sync --locked --project services/incident` from the repository root. From `services/api`, run the local walkthrough with the API environment:
 
 ```sh
 python -m enterpriseops_demo --scenario changed-runbook --incident-runtime-python /absolute/path/to/runtime/bin/python
@@ -10,13 +10,13 @@ The graph checks the release record and runbook reference for each assigned prop
 
 For a repeatable success and escalation rehearsal, run `python -m enterpriseops_demo.incident_trace --runtime-python /absolute/path/to/runtime/bin/python`. This uses separate processes to verify checkpoint resume and terminal replay.
 
-For standalone use, set `ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN` to a dedicated PostgreSQL database and run `incident_runtime.py setup` with the runtime interpreter. Set `ENTERPRISEOPS_API_URL` and a scoped `ENTERPRISEOPS_REVIEW_TOKEN`, then run `incident_runtime.py advance --run-id UUID --action-id UUID` for each observation. The API must be reachable with that credential. A terminal trace records the outcome for one proposal fingerprint.
+For standalone use, set `ENTERPRISEOPS_INCIDENT_CHECKPOINT_DSN` to a dedicated PostgreSQL database and run `python -m enterpriseops_incident.incident_runtime setup` with the runtime interpreter. Set `ENTERPRISEOPS_API_URL` and a scoped `ENTERPRISEOPS_REVIEW_TOKEN`, then run `python -m enterpriseops_incident.incident_runtime advance --run-id UUID --action-id UUID` for each observation. The API must be reachable with that credential. A terminal trace records the outcome for one proposal fingerprint.
 
 ### Supervisor delegation
 
-Install `services/supervisor/requirements.txt` in a separate Python 3.11 environment. Add `--supervisor-python /absolute/path/to/supervisor/bin/python` to either walkthrough above. The demo provisions a run-scoped supervisor with observation permissions. Each retry uses the same operation ID, proposal fingerprint and child checkpoint. A replaced proposal needs a new operation ID.
+Run `uv sync --locked --project services/supervisor` from the repository root. Add `--supervisor-python /absolute/path/to/supervisor/bin/python` to either walkthrough above. The demo provisions a run-scoped supervisor with observation permissions. Each retry uses the same operation ID, proposal fingerprint and child checkpoint. A replaced proposal needs a new operation ID.
 
-Existing databases need migration 0011 and the corresponding review-service grants. For standalone use, provision the supervisor principal in `incident_supervisors` for the exact run and call `services/supervisor/supervisor.py advance` with the runtime interpreter, run ID, action ID and operation ID. The supervised walkthrough starts a separate loopback A2A 1.0 JSON-RPC service. For standalone HTTP use, run `uvicorn service:from_environment` from this directory. Configure the API origin, checkpoint DSN and a random URL-safe `ENTERPRISEOPS_SPECIALIST_KEY` (at least 32 random bytes). Give the supervisor the same service key and use `--specialist-url ORIGIN` in place of `--runtime-python`. Only the specialist needs the checkpoint DSN in HTTP mode.
+Existing databases need migration 0011 and the corresponding review-service grants. For standalone use, provision the supervisor principal in `incident_supervisors` for the exact run and call `python -m enterpriseops_supervisor.supervisor advance` with the runtime interpreter, run ID, action ID and operation ID. The supervised walkthrough starts a separate loopback A2A 1.0 JSON-RPC service. For standalone HTTP use, run `uvicorn enterpriseops_incident.service:from_environment` from this directory. Configure the API origin, checkpoint DSN and a random URL-safe `ENTERPRISEOPS_SPECIALIST_KEY` (at least 32 random bytes). Give the supervisor the same service key and use `--specialist-url ORIGIN` in place of `--runtime-python`. Only the specialist needs the checkpoint DSN in HTTP mode.
 
 `SendMessage` advances one authorized observation. `GetTask` reads its saved result, including after restart or a lost reply. Both require the service key and a current delegated run session. Use HTTPS outside loopback.
 

@@ -371,7 +371,7 @@ def main():
         if args.incident_runtime_python:
             from .incident_graph import watch_runs
             stack.enter_context(watch_runs(args.incident_runtime_python.absolute(),
-                API.parent / "incident" / "incident_runtime.py", api_url, dsn, runs, args.supervisor_python, fixture_summary=args.fixture_summaries,
+                api_url, dsn, runs, args.supervisor_python, fixture_summary=args.fixture_summaries,
                 fixture_tool=args.fixture_tool_choice))
         worker = stack.enter_context(psycopg.connect(dsn("demo_worker")))
         print(f"Open {origin}/incidents and sign in as a fictional reviewer.", flush=True)

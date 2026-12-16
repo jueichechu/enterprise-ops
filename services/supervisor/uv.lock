@@ -209,10 +209,29 @@ wheels = [
 ]
 
 [[package]]
+name = "enterpriseops-shared"
+version = "0.1.0"
+source = { editable = "../../packages/enterpriseops-shared" }
+
+[package.optional-dependencies]
+transport = [
+    { name = "httpx" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", marker = "extra == 'transport'", specifier = ">=0.28,<1" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'transport'", specifier = ">=1.45,<2" },
+]
+provides-extras = ["transport"]
+
+[[package]]
 name = "enterpriseops-supervisor"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
+    { name = "enterpriseops-shared", extra = ["transport"] },
     { name = "google-adk" },
     { name = "httpx" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -222,6 +241,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "enterpriseops-shared", extras = ["transport"], editable = "../../packages/enterpriseops-shared" },
     { name = "google-adk", specifier = "==2.15.0" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "==1.45.2" },

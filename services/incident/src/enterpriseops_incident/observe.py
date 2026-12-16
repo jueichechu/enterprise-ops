@@ -9,7 +9,7 @@ from uuid import UUID
 
 import httpx
 
-from cloud_identity import runtime_auth
+from enterpriseops_shared.cloud_identity import runtime_auth
 
 
 def observe(client, run_id, action_id, operation_id):

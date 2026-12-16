@@ -1,0 +1,8 @@
+**
+!packages/
+packages/**
+!packages/enterpriseops-shared/src/enterpriseops_shared/*.py
+!services/
+services/**
+!services/incident/requirements.txt
+!services/incident/src/**/*.py

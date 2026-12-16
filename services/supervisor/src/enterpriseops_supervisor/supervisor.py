@@ -15,7 +15,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 import httpx
 
-from workflow_tracing import configure, span, trace, transport_headers
+from enterpriseops_shared.tracing import configure, span, trace, transport_headers
 
 
 def validate_origin(origin):
@@ -27,7 +27,7 @@ def validate_origin(origin):
 
 def outbound_auth(origin):
     if "ENTERPRISEOPS_RUNTIME_AUTH" in os.environ:
-        from cloud_identity import runtime_auth
+        from enterpriseops_shared.cloud_identity import runtime_auth
         return runtime_auth(origin)
     return None
 
@@ -93,9 +93,8 @@ async def delegate(runtime_python, run_id, action_id, operation_id, specialist_u
             for setting in ("ENTERPRISEOPS_RUNTIME_AUTH", "ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"):
                 if setting in os.environ:
                     child_env[setting] = os.environ[setting]
-            program = Path(__file__).resolve().parents[1] / "incident" / "incident_runtime.py"
             child = await asyncio.create_subprocess_exec(
-                runtime_python, str(program), "advance", "--run-id", str(run_id), "--action-id", str(action_id),
+                runtime_python, "-m", "enterpriseops_incident.incident_runtime", "advance", "--run-id", str(run_id), "--action-id", str(action_id),
                 "--operation-id", str(operation_id), env=child_env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             try:

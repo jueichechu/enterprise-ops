@@ -2,14 +2,13 @@
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import subprocess
 from typing import Literal
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from enterpriseops_api.readiness.readiness_review import findings
+from enterpriseops_shared.readiness import findings
 from enterpriseops_api.readiness.run_readiness import save_report
 from enterpriseops_api.workflows.workflow_intake import RunScope, scoped_transaction
 
@@ -74,7 +73,7 @@ def finish_profile(connection, contract, run_id, action_id, assessment_id, revie
         # Only aggregate evidence crosses the process boundary.
         env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
         env.update(CREWAI_DISABLE_TELEMETRY="true", OTEL_SDK_DISABLED="true", CREWAI_TRACING_ENABLED="false")
-        result = subprocess.run([reviewer_python, str(Path(__file__).with_name("readiness_review.py"))],
+        result = subprocess.run([reviewer_python, "-m", "enterpriseops_readiness"],
                                 env=env, input=json.dumps(profile), capture_output=True, text=True, timeout=30)
         if result.returncode:
             raise ValueError("Readiness reviewer failed. Resume the saved profile.")

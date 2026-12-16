@@ -17,9 +17,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from cloud_identity import runtime_auth
-from workflow_tracing import configure, lifespan, span, trace as otel_trace
-from incident_runtime import advance, validate_origin
+from enterpriseops_shared.cloud_identity import runtime_auth
+from enterpriseops_shared.tracing import configure, lifespan, span, trace as otel_trace
+from enterpriseops_incident.incident_runtime import advance, validate_origin
 
 
 STATES = {

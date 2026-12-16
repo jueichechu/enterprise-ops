@@ -50,7 +50,7 @@ def rehearse(python: Path, directory: Path, dsn, supervisor_python=None, fixture
     port = free_port()
     origin = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ENTERPRISEOPS_", "LANGSMITH_", "LANGCHAIN_"))}
-    cli, graph_env = initialize(python, API.parent / "incident" / "incident_runtime.py", origin, dsn)
+    cli, graph_env = initialize(python, origin, dsn)
     api_env = env | {"ENTERPRISEOPS_APPROVALS_DSN": dsn("demo_review"), "ENTERPRISEOPS_EVIDENCE_DB": str(ledger),
                      "ENTERPRISEOPS_DEMO_CHANGED_RUNBOOK": "1"}
     factory = "enterpriseops_demo.runbooks:create_app"

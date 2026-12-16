@@ -73,10 +73,10 @@ def retrieval(dsn, runs, encoder, directory):
 def baseline_service(python, origin):
     port = free_port()
     env = {k: os.environ[k] for k in ("HOME", "PATH")}
-    env.update(PYTHONPATH=str(API / "src"), ENTERPRISEOPS_API_URL=origin)
+    env["ENTERPRISEOPS_API_URL"] = origin
     base = f"http://127.0.0.1:{port}"
-    with serve([str(python.absolute()), "-m", "uvicorn", "benchmark_service:app", "--host", "127.0.0.1",
-                "--port", str(port), "--no-access-log"], API.parent / "supervisor", env, base + "/health", Event()):
+    with serve([str(python.absolute()), "-m", "uvicorn", "enterpriseops_supervisor.benchmark_service:app", "--host", "127.0.0.1",
+                "--port", str(port), "--no-access-log"], API, env, base + "/health", Event()):
         yield base
 
 
@@ -99,7 +99,7 @@ def incidents(dsn, directory, encoder, args, baseline):
         if baseline:
             supervisor = stack.enter_context(baseline_service(args.supervisor_python, origin))
         else:
-            cli, env = initialize(args.runtime_python.absolute(), API.parent/"incident/incident_runtime.py", origin, dsn)
+            cli, env = initialize(args.runtime_python.absolute(), origin, dsn)
             if react:
                 env["ENTERPRISEOPS_INCIDENT_TOOL_CHOICE"] = "1"
                 env["ENTERPRISEOPS_PRUNE_STATE"] = "0" if args.unpruned else "1"
@@ -122,7 +122,7 @@ def incidents(dsn, directory, encoder, args, baseline):
         if any("thread" not in row for row in rows):
             raise RuntimeError("Incomplete benchmark. Cannot compare checkpoint histories.")
         threads = [row.pop("thread") for row in rows]
-        raw = subprocess.check_output([cli[0], str(API.parent/"incident"/"state_sizes.py")],
+        raw = subprocess.check_output([cli[0], "-m", "enterpriseops_incident.state_sizes"],
                                       env=env, text=True, input=json.dumps(threads), timeout=90)
         for row, sizes in zip(rows, json.loads(raw), strict=True):
             row.update(sizes)

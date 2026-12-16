@@ -10,9 +10,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from workflow_tracing import configure, lifespan, span, trace
-from readiness import review_assessment
-from supervisor import outbound_auth, run, validate_origin
+from enterpriseops_shared.tracing import configure, lifespan, span, trace
+from enterpriseops_supervisor.readiness import review_assessment
+from enterpriseops_supervisor.supervisor import outbound_auth, run, validate_origin
 
 
 def from_environment():

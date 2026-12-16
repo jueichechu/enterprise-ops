@@ -417,13 +417,29 @@ wheels = [
 [[package]]
 name = "enterpriseops-readiness"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "crewai" },
+    { name = "enterpriseops-shared" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "crewai", specifier = "==1.15.44" }]
+requires-dist = [
+    { name = "crewai", specifier = "==1.15.44" },
+    { name = "enterpriseops-shared", editable = "../../packages/enterpriseops-shared" },
+]
+
+[[package]]
+name = "enterpriseops-shared"
+version = "0.1.0"
+source = { editable = "../../packages/enterpriseops-shared" }
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", marker = "extra == 'transport'", specifier = ">=0.28,<1" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'transport'", specifier = ">=1.45,<2" },
+]
+provides-extras = ["transport"]
 
 [[package]]
 name = "et-xmlfile"

@@ -11,7 +11,7 @@ import type { ScenarioState } from "@/lib/simulation";
 import { ReviewAction } from "./approval";
 import { Dialog } from "./dialog";
 import { useWorkspace } from "./workspace";
-import { Activity, formatDate, StatusLabel, statusLabels, verificationLabels, VersionChange } from "./workflow-ui";
+import { Activity, formatDate, StatusLabel, verificationLabels, VersionChange } from "./workflow-ui";
 
 const evidenceIcons = { deployment: IconCode, logs: IconFileText, runbook: IconBook };
 

@@ -13,7 +13,8 @@
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "contracts:generate": "openapi-typescript src/contracts/investigation.openapi.yaml -o src/contracts/schema.ts",
-    "contracts:check": "openapi-typescript src/contracts/investigation.openapi.yaml -o src/contracts/schema.ts --check"
+    "contracts:check": "openapi-typescript src/contracts/investigation.openapi.yaml -o src/contracts/schema.ts --check",
+    "lint": "eslint src --max-warnings 0"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.0",
@@ -26,10 +27,14 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@next/eslint-plugin-next": "16.4.6",
     "@types/node": "22.20.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
     "openapi-typescript": "7.13.0",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
   }
 }

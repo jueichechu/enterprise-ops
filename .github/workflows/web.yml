@@ -1,5 +1,7 @@
 name: Release web
 on:
+  pull_request:
+    paths: ["apps/web/**", ".github/workflows/web.yml", ".github/scripts/web-release.sh"]
   push:
     branches: [main]
     paths: ["apps/web/**", ".github/workflows/web.yml", ".github/scripts/web-release.sh"]
@@ -8,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-web
+  group: web-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +35,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund
+      - run: npm run lint && npm run contracts:check
       - run: npm run typecheck && npm run build
       - name: Exercise the production build with disposable sessions
         env:
@@ -49,6 +52,7 @@ jobs:
           DEMO_TEST_ORIGIN="$ENTERPRISEOPS_WEB_ORIGIN" npm test
 
   deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15

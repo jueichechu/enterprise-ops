@@ -16,7 +16,7 @@ const systems: [Icon, string, string, string, string, string, string][] = [
     "Readiness and retrieval checks used two customer mappings in BigQuery. The temporary dataset was removed after verification."],
   [IconFolder, "Cloud Storage", "Versioned runbooks", verified, "Update and deletion checks", "#1a65df",
     "Runbook retrieval was checked after a version change and a deletion. The temporary bucket was removed."],
-  [IconDatabase, "Cloud SQL", "PostgreSQL session storage", "Live", "Isolated visitor sessions", "#2160c1",
+  [IconDatabase, "PostgreSQL", "Session storage", "Live", "Isolated visitor sessions", "#2160c1",
     "PostgreSQL stores decisions and assessment results for 30-minute sessions. Each approval is bound to the selected customer and proposal version."],
   [IconStack2, "pgvector", "Similarity search", benchmark, "200 labeled queries", "#6755bd",
     "The local PostgreSQL index was evaluated against keyword search using the same 200 queries. Mean Recall@5 reached 0.9525."],
@@ -28,9 +28,9 @@ const systems: [Icon, string, string, string, string, string, string][] = [
     "The 15 OpenTelemetry traces matched the recorded input and output token counts, including two cache hits."],
 ];
 
-export function Integrations({ cloudSql }: { cloudSql: boolean }) {
+export function Integrations() {
   const { demo, busy, error } = useWorkspace();
-  const live = cloudSql && demo && !busy && !error;
+  const live = demo && !busy && !error;
   const [filter, setFilter] = useState("All systems");
   const rows = systems.map(([Icon, name, purpose, state, check, color, detail]) => {
     const status = state === "Live" && !live ? "Unavailable" : state;
@@ -53,6 +53,6 @@ export function Integrations({ cloudSql }: { cloudSql: boolean }) {
       <span className="line muted"><IconLock size={16} />Read-only access</span>
     </div>
     <Records headers={["System", "Purpose", "Connection / use", "Verification"]} rows={visible(selected)} />
-    <p className="line note"><IconInfoCircle size={17} />{live ? "Only Cloud SQL is connected to this session." : "No active Cloud SQL connection."} Other entries describe earlier checks and recorded benchmarks.</p>
+    <p className="line note"><IconInfoCircle size={17} />{live ? "Only PostgreSQL is connected to this session." : "No active PostgreSQL connection."} Other entries describe earlier checks and recorded benchmarks.</p>
   </article>;
 }

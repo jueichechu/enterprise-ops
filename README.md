@@ -11,7 +11,7 @@ Investigate a failed deployment, review the evidence behind a rollback, and chec
 1. **Incident resolution.** Select Contoso Retail and open **View investigation**. Compare the deployment, logs, and runbook. Review the rollback or reject it, then inspect the outcome in **Agent Runs**.
 2. **Data readiness.** Run the checks for both customers. Contoso has a timestamp and partition mismatch. Northstar has missing and duplicate customer keys.
 
-The public application uses fictional customers and synthetic records. Changes affect only your isolated 30-minute session. The website runs on Cloud Run with Cloud SQL for PostgreSQL. Recorded investigations show earlier executions. Browsing does not trigger inference.
+The public application uses fictional customers and synthetic records. Changes affect only your isolated 30-minute session. The website runs on Cloud Run and stores visitor sessions in Neon PostgreSQL. Recorded investigations show earlier executions. Browsing does not trigger inference.
 
 ## Measured results
 

@@ -6,7 +6,7 @@
 flowchart LR
     Visitor --> Web["Next.js on Cloud Run"]
     Web -->|Session cookie + scoped request| Route["Visitor route"]
-    Route -->|Cloud SQL connector| DB[("PostgreSQL")]
+    Route -->|Verified TLS| DB[("Neon PostgreSQL")]
     Web --> Recordings["Recorded investigations and evaluations"]
 ```
 
